@@ -9,13 +9,13 @@
 | 던전·공격대 입구 | 같은 제공자. 누르면 `DungeonNav_Open(id)` (던전 네비) | `ns.Dungeons` ← Map.db2 Corpse(유령 부활 지점 = 입구 앞) + 지역 판정. 이름은 `GetRealZoneText(mapID)`, 레벨은 `Travel.lua` |
 | 비행 조련사 | `C_TaxiMap.GetTaxiNodesForMap(uiMapID)` (게임에서 바로), 내 진영 + 중립만 | 없음 |
 | 영혼의 치유사 | 같은 제공자 (기본 꺼짐) | `ns.SpiritHealers` ← QuestieDB(Forever) NPC 6491 (GPLv3) |
-| 경매장·은행·여관 주인·수리 상인·직업 훈련사·전문기술 훈련사 | 같은 아이콘 층. 직업 훈련사는 내 직업만(클래식은 직업 훈련사가 특성 초기화도 함, 한국어 직함 '상급 ○○'), 진영 맞는 것만. 경매인·은행원·수리 상인은 2.5% 안이면 하나로 | `ns.Npcs` ← QuestieDB(Forever) NPC: npcFlags(경매 4096, 은행 256, 여관 128 + 직함 Innkeeper, 수리 16384) + 직함(subName), 한글 이름은 l10n koKR (`tools/casc/npc_poi.py`) |
+| 경매장·은행·여관 주인·수리 상인·우편함·직업 훈련사·전문기술 훈련사 | 같은 아이콘 층. 직업 훈련사는 내 직업만(클래식은 직업 훈련사가 특성 초기화도 함, 한국어 직함 '상급 ○○'), 진영 맞는 것만. 경매인·은행원·수리 상인은 2.5% 안이면 하나로 | `ns.Npcs` ← QuestieDB(Forever) NPC: npcFlags(경매 4096, 은행 256, 여관 128 + 직함 Innkeeper, 수리 16384) + 직함(subName), 한글 이름은 l10n koKR. 우편함은 foreverObjectDB 의 Mailbox 오브젝트(진영은 factionTemplate) (`tools/casc/npc_poi.py`) |
 | 낚시 숙련도 | 지역 레벨 옆 | `Travel.lua` `ns.FishingLevels` — 게임 데이터에 없음, 클래식 안내 기준 대략값(1/55/130/205) |
 | 지역 레벨 | 지도 왼쪽 위 [지도 도우미] 버튼 옆 글자, 출구 툴팁 | `Travel.lua` `ns.ZoneLevels` (클래식 레벨대) |
 | 지도 옮기기·크기 | `Frame.lua`: 제목 줄 끌기 = StartMoving, 오른쪽 아래 모서리 = SetScale (스크롤 영역 크기는 그대로). 블리자드 패널 관리자가 열 때마다 제자리에 붙이므로 `hooksecurefunc(WorldMapFrame, "SetPoint")` 뒤에 우리 위치를 다시 건다. 작은 지도/전체 지도 따로 저장. 전체 지도 검은 바탕(BlackoutFrame) 숨김 | SimpleMap(MIT) 방식 참고 |
 | 출구 | 같은 제공자. 지도 가운데에서 바깥을 가리키는 화살표 + 지역 이름 | `Travel.lua` `ns.Exits` — 게임 데이터에 없음. **손으로 넣은 대략 좌표**, 게임에서 확인하며 고친다 |
 
-- 데이터 다시 만들기 (게임 패치 후): `python -I tools/casc/gen_map_data.py <foreverNpcDB.lua> <lookupNpcs/koKR.lua>` (로컬, 게임 설치 필요. NPC 파일은 QuestieDB data/Forever 에서 받음). 빌드 번호는 `.build.info` 에서 자동으로 읽는다.
+- 데이터 다시 만들기 (게임 패치 후): `python -I tools/casc/gen_map_data.py <foreverNpcDB.lua> <lookupNpcs/koKR.lua> <foreverObjectDB.lua>` (로컬, 게임 설치 필요. NPC 파일은 QuestieDB data/Forever 에서 받음). 빌드 번호는 `.build.info` 에서 자동으로 읽는다.
 - 2026-11-30 (1.60.1.71139) 기준 게임 데이터 항로 5개: 메네실↔(힐스브래드 앞바다)↔어둠해안, 어둠해안↔스톰윈드, 타나리스↔2548, 알터랙/은빛소나무↔2521·2665(공중), 잊혀진 땅(1443)·멀고어(1412) 경계↔2521·2665(공중). 2521·2548·2665 는 포에버에만 있는 지도 — 이름은 게임에서 `C_Map.GetMapInfo` 로 받는다.
 - 클래식 배(메네실↔테라모어, 톱니항↔무법항, 아우버다인↔루테란)와 비행선, 깊은굴 지하철은 TransportAnimation(서버 쪽 위치) 방식이라 클라이언트 데이터로 좌표를 못 구한다 → 손으로 넣음.
 - 던전 도감(JournalInstance/JournalEncounter)은 이 클라이언트에서 비어 있음 (0줄).

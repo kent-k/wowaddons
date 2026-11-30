@@ -54,7 +54,31 @@ def kind_of(nid, rec):
     return None, None, 0
 
 
-def npc_pois(npc_path, ko_path, assign):
+# 오브젝트 진영(factionTemplate) → 쓸 수 있는 진영. 목록에 없으면 둘 다
+OBJ_FACTION = {12: "A", 55: "A", 80: "A", 84: "A", 29: "H", 68: "H", 104: "H"}
+
+
+def _add_mailboxes(obj_path, ui_of, out):
+    """QuestieDB foreverObjectDB.lua 의 'Mailbox' 오브젝트 → 종류 mail"""
+    objs = _records(obj_path, "QuestieDB.objectData")
+    for oid, rec in objs.items():
+        if q.get(rec, 1) != "Mailbox":
+            continue
+        spawns = q.get(rec, 4)
+        if not isinstance(spawns, dict):
+            continue
+        fac = OBJ_FACTION.get(q.get(rec, 6), "AH")
+        for area, coords in spawns.items():
+            ui = ui_of.get(area)
+            if not ui or not coords:
+                continue
+            for c in coords:
+                x, y = q.get(c, 1), q.get(c, 2)
+                if isinstance(x, (int, float)) and x >= 0:
+                    out[ui].append([round(x, 1), round(y, 1), "mail", None, 0, fac, "우편함", None])
+
+
+def npc_pois(npc_path, ko_path, assign, obj_path=None):
     """→ {uiMapID: [(x, y, 종류, 직업 또는 nil, 등급, 진영 'A'/'H'/'AH', 한글 이름, 한글 직함)]}"""
     npcs = _records(npc_path, "QuestieDB.npcData")
     ko = {}
@@ -83,11 +107,13 @@ def npc_pois(npc_path, ko_path, assign):
                 if not isinstance(x, (int, float)) or x < 0:
                     continue
                 out[ui].append([round(x, 1), round(y, 1), kind, cls, grade, fac, name, sub])
-    # 경매장·은행·수리는 가까운 것끼리 하나로 (도시마다 여러 명)
+    if obj_path:
+        _add_mailboxes(obj_path, ui_of, out)
+    # 경매장·은행·수리·우편함은 가까운 것끼리 하나로 (도시마다 여러 개)
     for ui, lst in out.items():
         merged, rest = [], []
         for p in lst:
-            if p[2] not in ("auction", "bank", "repair"):
+            if p[2] not in ("auction", "bank", "repair", "mail"):
                 rest.append(p)
                 continue
             for m in merged:

@@ -13,7 +13,8 @@
    → ns.SpiritHealers[uiMapID] = { x, y, x, y, ... }
 5) 경매장·은행·직업 훈련사(특성 초기화)·전문기술 훈련사: 같은 QuestieDB NPC 데이터 + 한글 이름(koKR)
    → ns.Npcs[uiMapID] = { {x, y, 종류, 직업, 등급, 진영, 이름, 직함}, ... }
-   python -I tools/casc/gen_map_data.py [foreverNpcDB.lua koKR.lua]   (주면 NPC 들도 만든다)
+   우편함: QuestieDB foreverObjectDB.lua 의 Mailbox 오브젝트 (종류 mail)
+   python -I tools/casc/gen_map_data.py [foreverNpcDB.lua koKR.lua foreverObjectDB.lua]   (주면 NPC·우편함도 만든다)
 
 세계 좌표 → 지도 좌표는 UiMapAssignment 의 영역으로 바꾼다. 지역 지도 영역은 서로 겹치므로
 그 점이 실제로 어느 지역 땅인지는 지도 조각(오버레이) 안에 드는지로 고른다. 대륙 지도에는 늘 찍는다.
@@ -195,7 +196,7 @@ def main():
     tr = transports(c, assign, ov)
     dn = dungeons(c, assign, ov)
     sh = spirit_healers(sys.argv[1], assign) if len(sys.argv) > 1 else {}
-    npcs = npc_poi.npc_pois(sys.argv[1], sys.argv[2], assign) if len(sys.argv) > 2 else {}
+    npcs = npc_poi.npc_pois(sys.argv[1], sys.argv[2], assign, sys.argv[3] if len(sys.argv) > 3 else None) if len(sys.argv) > 2 else {}
     path = os.path.join(ROOT, "addons", "MapKit", "Data.lua")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("-- tools/casc/gen_map_data.py 가 게임 데이터(%s)에서 만든 파일. 손으로 고치지 말 것.\n" % casc.BUILD_VERSION)
