@@ -206,11 +206,195 @@ local function drawDot(iid, floor)
   dot:Show()
 end
 
+-- 추천 동선 ------------------------------------------------------------------------------
+-- 본 동선: 입구(초록) → 마지막 우두머리(빨강)로 색이 바뀌는 선 + 걷는 방향 화살표. 곁길: 점선.
+-- 층 이동 지점: 파란 네모(누르면 그 층), 메모: 느낌표(마우스를 올리면 설명), 입구: 초록 동그라미.
+
+local routeLines, arrows, links, notes, startMark = {}, {}, {}, {}, nil
+local ARROW_GAP = 70      -- 화살표 사이 간격(px)
+
+local function routeColor(t)
+  t = math.max(0, math.min(1, t or 0))
+  if t < 0.5 then return 0.2 + 1.6 * t, 0.9, 0.2 end       -- 초록 → 노랑
+  return 1, 0.9 - 1.4 * (t - 0.5), 0.2                       -- 노랑 → 빨강
+end
+
+local function lineAt(i)
+  local l = routeLines[i]
+  if not l then
+    l = canvas:CreateLine(nil, "ARTWORK", nil, 6)
+    l:SetTexture("Interface\\Buttons\\WHITE8X8")
+    routeLines[i] = l
+  end
+  return l
+end
+
+local function arrowAt(i)
+  local a = arrows[i]
+  if not a then
+    a = layer:CreateTexture(nil, "ARTWORK", nil, 6)
+    a:SetTexture("Interface\\Minimap\\MinimapArrow")
+    a:SetSize(14, 14)
+    arrows[i] = a
+  end
+  return a
+end
+
+local function noteEnter(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(self.title or "메모", 1, 0.82, 0)
+  if self.text then GameTooltip:AddLine(self.text, 1, 1, 1, true) end
+  GameTooltip:Show()
+end
+
+local function linkAt(i)
+  local b = links[i]
+  if not b then
+    b = CreateFrame("Button", nil, layer)
+    b:SetSize(16, 16)
+    b.bg = b:CreateTexture(nil, "ARTWORK")
+    b.bg:SetAllPoints()
+    b.bg:SetColorTexture(0.2, 0.45, 1, 0.9)
+    b.txt = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.txt:SetPoint("CENTER")
+    b:SetScript("OnClick", function(self) ns.ShowFloorIndex(self.to) end)
+    b:SetScript("OnEnter", noteEnter)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    links[i] = b
+  end
+  return b
+end
+
+local function noteAt(i)
+  local b = notes[i]
+  if not b then
+    b = CreateFrame("Frame", nil, layer)
+    b:SetSize(16, 16)
+    b:EnableMouse(true)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexture("Interface\\GossipFrame\\ActiveQuestIcon")
+    b:SetScript("OnEnter", noteEnter)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    if b.SetPropagateMouseClicks then b:SetPropagateMouseClicks(true) end
+    notes[i] = b
+  end
+  return b
+end
+
+local function drawRoute(iid, floor)
+  hideAll(routeLines); hideAll(arrows); hideAll(links); hideAll(notes)
+  if startMark then startMark:Hide() end
+  local g = guide(iid)
+  if not g or not ns.DB().showRoute then return end
+  local w = canvas:GetWidth()
+  local scale = w / ns.MAP_W
+  local thick = math.max(2, 3 * scale)
+  local wing = wingOfFloor(g, floor)
+  local nl, na = 0, 0
+  for _, p in ipairs(g.paths) do
+    if p[3] == floor and (p[1] == wing or #g.wings == 1) then
+      local pts, side = p[6], p[2] == "side"
+      local n = #pts / 2
+      local t0, t1 = p[4] or 0, p[5] or (p[4] or 0)
+      local walked = 0
+      for k = 1, n - 1 do
+        local x1, y1 = px(pts[2 * k - 1], pts[2 * k])
+        local x2, y2 = px(pts[2 * k + 1], pts[2 * k + 2])
+        local dx, dy = x2 - x1, y2 - y1
+        local len = math.sqrt(dx * dx + dy * dy)
+        if len > 0.5 then
+          if side then
+            -- 점선: 6px 선, 5px 빈칸
+            local s = 0
+            while s < len do
+              local e = math.min(len, s + 6)
+              nl = nl + 1
+              local l = lineAt(nl)
+              l:SetStartPoint("TOPLEFT", canvas, x1 + dx * s / len, -(y1 + dy * s / len))
+              l:SetEndPoint("TOPLEFT", canvas, x1 + dx * e / len, -(y1 + dy * e / len))
+              l:SetThickness(math.max(1.5, thick * 0.7))
+              l:SetVertexColor(1, 0.75, 0.3, 0.85)
+              l:Show()
+              s = e + 5
+            end
+          else
+            nl = nl + 1
+            local l = lineAt(nl)
+            l:SetStartPoint("TOPLEFT", canvas, x1, -y1)
+            l:SetEndPoint("TOPLEFT", canvas, x2, -y2)
+            l:SetThickness(thick)
+            local r, gg, b = routeColor(t0 + (t1 - t0) * (k - 0.5) / math.max(1, n - 1))
+            l:SetVertexColor(r, gg, b, 0.9)
+            l:Show()
+            -- 걷는 방향 화살표
+            local nextAt = ARROW_GAP - (walked % ARROW_GAP)
+            while nextAt <= len do
+              na = na + 1
+              local a = arrowAt(na)
+              a:ClearAllPoints()
+              a:SetPoint("CENTER", canvas, "TOPLEFT", x1 + dx * nextAt / len, -(y1 + dy * nextAt / len))
+              a:SetRotation(math.atan2(-dy, dx) - math.pi / 2)
+              a:SetVertexColor(r, gg, b)
+              a:Show()
+              nextAt = nextAt + ARROW_GAP
+            end
+            walked = walked + len
+          end
+        end
+      end
+    end
+  end
+  for _, e in ipairs(g.entrances) do
+    if e[2] == floor and (e[1] == wing or #g.wings == 1) then
+      if not startMark then
+        startMark = layer:CreateTexture(nil, "OVERLAY", nil, 5)
+        startMark:SetTexture("Interface\\COMMON\\Indicator-Green")
+        startMark:SetSize(20, 20)
+      end
+      local x, y = px(e[3], e[4])
+      startMark:ClearAllPoints()
+      startMark:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+      startMark:Show()
+    end
+  end
+  local d = ns.Dungeons[iid]
+  local nk = 0
+  for _, ln in ipairs(g.links) do
+    if ln[1] == floor then
+      nk = nk + 1
+      local b = linkAt(nk)
+      local x, y = px(ln[2], ln[3])
+      b:ClearAllPoints()
+      b:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+      b.to = ln[4]
+      local tf = d and d.floors[ln[4]]
+      b.txt:SetText(ln[5] == "v" and "v" or (ln[5] == "^" and "^" or ">"))
+      b.title = "다른 층으로"
+      b.text = ((tf and tf.name ~= "" and tf.name) or (ln[4] .. "층")) .. " — 누르면 그 층 지도"
+      b:Show()
+    end
+  end
+  local nn = 0
+  for _, nt in ipairs(g.notes) do
+    if nt[1] == floor then
+      nn = nn + 1
+      local b = noteAt(nn)
+      local x, y = px(nt[2], nt[3])
+      b:ClearAllPoints()
+      b:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+      b.title, b.text = "메모", nt[4]
+      b:Show()
+    end
+  end
+end
+
 function ns.OnView()
   local iid, floor = ns.View()
   if not iid then return end
   local here = state.iid == iid
   drawGlow(here and ns.DB().showRoom and state.room or nil, floor)
+  drawRoute(iid, floor)
   drawMarkers(iid, floor)
   drawDot(iid, floor)
 end
@@ -241,7 +425,7 @@ function ns.BossLines()
         total = total + 1
         if killed then done = done + 1 end
       end
-      local mark = killed and "|cff44ff44✓ " or (b[7] and "|cff888888  " or "|cffffffff  ")
+      local mark = killed and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t|cff44ff44" or (b[7] and "|cff888888   " or "|cffffffff   ")
       L[#L + 1] = mark .. (#L + 1) .. ". " .. b[5] .. (b[7] and " (선택)" or "") .. "|r"
     end
   end

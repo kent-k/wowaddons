@@ -10,7 +10,7 @@ local OK, NG, DIM, KEY = "|cff44ff44", "|cffff5555", "|cffaaaaaa", "|cffffff00"
 local MAP_W, MAP_H = 1002, 668      -- 지도 그림 중 실제로 보이는 영역 (타일 4x3 = 1024x768 중)
 local MIN_W, MAX_W = 300, 1400
 local DEFAULTS = { width = 640, alpha = 1, autoOpen = true, lastFloor = {}, pins = {}, welcomed = false, questPanel = true,
-  showRoom = true, showBosses = true, followFloor = true, kills = {} }
+  showRoom = true, showBosses = true, showRoute = true, followFloor = true, kills = {} }
 
 local db                             -- DungeonNavDB
 local current, floorIdx              -- 지금 보여 주는 던전 ID / 층 번호
@@ -18,6 +18,23 @@ local autoOpened = false
 local lastInstance                   -- 마지막으로 들어가 있던 인던 ID (새로 들어오면 표시를 지운다)
 
 local function say(msg) print(TAG .. msg) end
+
+-- 포에버 신규 던전(Guide.lua)을 목록에 넣고, 던전·공격대를 레벨 순으로 다시 줄 세운다
+for iid, d in pairs(ns.NewDungeons or {}) do
+  if not ns.Dungeons[iid] then ns.Dungeons[iid] = d end
+end
+do
+  local order = {}
+  for iid in pairs(ns.Dungeons) do order[#order + 1] = iid end
+  local function lv(iid) return (ns.Levels and ns.Levels[iid] and ns.Levels[iid][1]) or 99 end
+  table.sort(order, function(a, b)
+    local ra, rb = ns.Dungeons[a].kind == "raid", ns.Dungeons[b].kind == "raid"
+    if ra ~= rb then return not ra end
+    if lv(a) ~= lv(b) then return lv(a) < lv(b) end
+    return a < b
+  end)
+  ns.DungeonOrder = order
+end
 
 local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 local VERSION = getMeta(ADDON, "Version") or "?"
@@ -50,9 +67,33 @@ f.title:SetPoint("TOP", 0, -5)
 local canvas = CreateFrame("Frame", nil, f)
 canvas:SetPoint("TOPLEFT", 8, -28)
 canvas:SetClipsChildren(true)
+local bg = canvas:CreateTexture(nil, "BACKGROUND")
+bg:SetAllPoints()
+bg:SetColorTexture(0.03, 0.03, 0.03, 1)
 local tiles = {}
 for i = 1, 12 do
   tiles[i] = canvas:CreateTexture(nil, "ARTWORK")
+end
+-- 신규 던전: 게임 미니맵 그림 조각 (지도 그림이 없는 층)
+local pieces = {}
+local function drawPieces(list)
+  for _, t in ipairs(pieces) do t:Hide() end
+  if not list then return end
+  local scale = canvas:GetWidth() / MAP_W
+  for i, p in ipairs(list) do
+    local t = pieces[i]
+    if not t then
+      t = canvas:CreateTexture(nil, "ARTWORK")
+      pieces[i] = t
+    end
+    t:SetDrawLayer("ARTWORK", math.max(-8, math.min(7, p[14] or 0)))
+    t:SetTexture(p[1])
+    t:SetTexCoord(p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13])
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT", canvas, "TOPLEFT", p[2] * scale, -p[3] * scale)
+    t:SetSize(math.max(1, p[4] * scale), math.max(1, p[5] * scale))
+    t:Show()
+  end
 end
 
 local arrow = canvas:CreateTexture(nil, "OVERLAY")
@@ -131,6 +172,8 @@ end
 local function setWidth(w)
   db.width = math.max(MIN_W, math.min(MAX_W, math.floor(w)))
   layout()
+  local d = current and ns.Dungeons[current]
+  drawPieces(d and d.floors[floorIdx or 1] and d.floors[floorIdx or 1].pieces)
   showPin()
   notifyView()
 end
@@ -177,7 +220,10 @@ local function showFloor()
   if not d then return end
   floorIdx = math.max(1, math.min(floorIdx or 1, #d.floors))
   local fl = d.floors[floorIdx]
-  for i, t in ipairs(tiles) do t:SetTexture(fl.tiles[i]) end
+  for i, t in ipairs(tiles) do
+    if fl.tiles then t:SetTexture(fl.tiles[i]); t:Show() else t:Hide() end
+  end
+  drawPieces(fl.pieces)
   f.title:SetText(d.name .. (fl.name ~= "" and ("  -  " .. fl.name) or ""))
   local multi = #d.floors > 1
   floorText:SetText(multi and (fl.name ~= "" and fl.name or (floorIdx .. "층")) .. (" (%d/%d)"):format(floorIdx, #d.floors) or "한 층짜리")
@@ -261,7 +307,7 @@ local function floorForUiMap(uiMapID)
   local ok, tex = pcall(C_Map.GetMapArtLayerTextures, uiMapID, 1)
   if ok and type(tex) == "table" and tex[1] then
     for i, fl in ipairs(ns.Dungeons[current].floors) do
-      if fl.tiles[1] == tex[1] then found = i break end
+      if fl.tiles and fl.tiles[1] == tex[1] then found = i break end
     end
   end
   artFloorCache[key] = found
@@ -323,7 +369,7 @@ local function buildList()
   list = CreateFrame("Frame", "DungeonNavListFrame", f, "BasicFrameTemplateWithInset")
   list:SetPoint("TOPLEFT", f, "TOPRIGHT", -2, 0)
   list:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", -2, 0)
-  list:SetWidth(190)
+  list:SetWidth(250)
   list:Hide()
   local t = list:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   t:SetPoint("TOP", 0, -5)
@@ -333,7 +379,7 @@ local function buildList()
   scroll:SetPoint("TOPLEFT", 8, -28)
   scroll:SetPoint("BOTTOMRIGHT", -28, 8)
   local content = CreateFrame("Frame", nil, scroll)
-  content:SetSize(150, 10)
+  content:SetSize(210, 10)
   scroll:SetScrollChild(content)
 
   local y = 0
@@ -348,12 +394,15 @@ local function buildList()
       y = y + 20
     end
     local b = CreateFrame("Button", nil, content)
-    b:SetSize(150, 18)
+    b:SetSize(210, 18)
     b:SetPoint("TOPLEFT", 0, -y)
     b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     local label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     label:SetPoint("LEFT", 6, 0)
-    label:SetText(d.name .. (#d.floors > 1 and (DIM .. " (" .. #d.floors .. ")|r") or ""))
+    local lv = ns.Levels and ns.Levels[id]
+    local lvText = lv and (lv[1] == lv[2] and (" " .. lv[1]) or (" " .. lv[1] .. "-" .. lv[2])) or ""
+    label:SetText(d.name .. DIM .. lvText .. (#d.floors > 1 and (" (" .. #d.floors .. "층)") or "") .. "|r"
+      .. (d.floors[1] and d.floors[1].pieces and " |cff66ccff신규|r" or ""))
     b:SetScript("OnClick", function()
       autoOpened = false
       open(id)
@@ -560,12 +609,14 @@ local function showHelp()
     "  " .. KEY .. "/던전 크기 400|r   지도 크기 바꾸기 (" .. MIN_W .. "~" .. MAX_W .. ", 창 오른쪽 아래 모서리를 끌어도 됨)",
     "  " .. KEY .. "/던전 초기화|r     창 위치/크기/투명도 되돌리기",
     "  " .. KEY .. "/던전 보스초기화|r 우두머리 체크 지우기",
-    "  " .. KEY .. "/던전 보스|r · " .. KEY .. "/던전 방|r · " .. KEY .. "/던전 따라가기|r  우두머리 표시 / 지금 방 밝히기 / 내 위치 층 따라가기 켜고 끄기",
+    "  " .. KEY .. "/던전 동선|r · " .. KEY .. "/던전 보스|r · " .. KEY .. "/던전 방|r · " .. KEY .. "/던전 따라가기|r  추천 동선 / 우두머리 / 지금 방 / 내 위치 층 따라가기 켜고 끄기",
     "  " .. KEY .. "/던전 도움말|r     이 안내",
     "|cffffd100[퀘스트] 버튼:|r 인던 안에서 그 던전의 퀘스트와 목표 진행도를 지도 왼쪽에 보여 줍니다.",
     "|cffffd100지도 위에서:|r 클릭 = 내 위치에 별 표시, 우클릭 = 지우기, 휠 = 층 바꾸기, Ctrl+휠 = 크기, Alt+휠 = 투명도, 끌기 = 이동",
     "|cffffd100내 위치:|r 블리자드가 인던 안 좌표를 막아서, 게임이 알려 주는 방 이름·보스 전투·입구로 대략 위치(금색 점)를 찍고 지금 방을 밝힙니다. 방 이름이 없는 곳에선 점이 흐려집니다.",
     "|cffffd100우두머리:|r 지도에 해골 + 순서 번호, 마우스를 올리면 공략 메모. 잡으면 자동으로 체크. " .. KEY .. "/던전 보스초기화|r 로 체크 지우기",
+    "|cffffd100추천 동선:|r 입구(초록 동그라미)에서 마지막 우두머리까지 초록에서 빨강으로 바뀌는 선과 화살표, 곁길은 점선. 파란 네모 = 다른 층(누르면 이동), 느낌표 = 메모",
+    "|cffffd100신규 던전:|r 포에버 신규 던전 9곳은 게임에 지도 그림이 없어 게임 미니맵 그림을 이어 붙여 보여 줍니다. 목록에 레벨과 함께 나옵니다",
     "|cffffd100직접 표시:|r 지도 클릭 = 별 표시(층마다 하나, 인던에 새로 들어오면 지워짐), 우클릭 = 지우기",
     "|cffffd100단축키:|r ESC > 설정 > 단축키 > 던전 네비 에서 지정할 수 있습니다.",
   }
@@ -608,6 +659,10 @@ local function slash(msg)
     say("우두머리 표시·목록: " .. (db.showBosses and OK .. "켜짐|r" or NG .. "꺼짐|r"))
     if ns.OnView then ns.OnView() end
     if ns.RefreshSide then ns.RefreshSide() end
+  elseif lower == "동선" or lower == "route" then
+    db.showRoute = not db.showRoute
+    say("추천 동선: " .. (db.showRoute and OK .. "켜짐|r" or NG .. "꺼짐|r"))
+    if ns.OnView then ns.OnView() end
   elseif lower == "따라가기" or lower == "follow" then
     db.followFloor = (db.followFloor == false)
     say("내 위치 층으로 지도 자동 전환: " .. (db.followFloor and OK .. "켜짐|r" or NG .. "꺼짐|r"))

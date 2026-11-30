@@ -23,6 +23,14 @@
 - FDR 의 신규 던전 지도 그림(`maps/*.blp`, Santiago Reyes)은 MIT 가 아니라 쓰지 않는다.
 - 라이선스: `addons/DungeonNav/LICENSE-ForeverDungeonRoutes.txt` (MIT 전문), toc `X-License`.
 
-## 다음 단계 (계획)
-2. 추천 동선(FDR DefaultRoutes 의 paths: 화살표 경로, 곁길 점선)
-3. 신규 던전 9곳 + 공격대: 게임 안의 미니맵 그림으로 지도 (FDR Minimaps.lua 방식)
+## 추천 동선 (v0.9.12)
+- `Guide.lua` paths = FDR DefaultRoutes 의 기본 동선. 본 동선은 t0~t1(전체 중 위치)로 초록→노랑→빨강, 70px 마다 방향 화살표.
+  곁길(side)은 점선. 입구 = 초록 동그라미, links = 층 이동 파란 네모(누르면 그 층), notes = 느낌표 툴팁.
+- 선은 `canvas:CreateLine` (회전된 사각형도 같은 방법, FDR 방식).
+
+## 포에버 신규 던전 9곳 (v0.9.12)
+- 게임 지도 그림이 없다. FDR `Data/Minimaps.lua` 의 게임 미니맵 그림 배치(파일 ID, 1002x668 위 위치·크기,
+  네 모서리 텍스처 좌표, 겹 순서)로 이어 붙여 그린다 (`ns.NewDungeons`, `drawPieces`). 그림 파일은 게임 것.
+- 동선·보스·방 좌표는 FDR 의 그림 층(1000000+) 좌표계 = 미니맵 배치와 같은 1002x668.
+- 달라란 2층(지하)은 미니맵 그림이 없어 빈 바탕에 동선·보스만.
+- 목록은 던전·공격대 각각 레벨 순 (`ns.Levels`), 신규는 파란 '신규' 표시.

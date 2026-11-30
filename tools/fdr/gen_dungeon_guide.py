@@ -141,29 +141,59 @@ def num(v, nd=4):
     return ("%.*f" % (nd, v)).rstrip("0").rstrip(".")
 
 
+def lua_floor_assigns(path):
+    """Pictures.lua 의 `DR.Floors[123] = { ... }` 들"""
+    text = open(path, encoding="utf-8").read()
+    out = {}
+    for m in re.finditer(r"DR\.Floors\[(\d+)\]\s*=\s*\{", text):
+        p = P(text)
+        p.i = m.end() - 1
+        out[int(m.group(1))] = p.value()
+    return out
+
+
+def pts_str(pts):
+    return ", ".join(num(v) for v in pts)
+
+
 def main(fdr):
     data = os.path.join(fdr, "Data")
     dungeons = items(lua_assign(os.path.join(data, "Dungeons.lua"), "DR.Dungeons"))
     floors = lua_assign(os.path.join(data, "Floors.lua"), "DR.Floors")
+    pictures = lua_floor_assigns(os.path.join(data, "Pictures.lua"))
+    minimaps = lua_assign(os.path.join(data, "Minimaps.lua"), "DR.MinimapArt")
     rooms = lua_assign(os.path.join(data, "Rooms.lua"), "DR.Rooms")
     encounters = lua_assign(os.path.join(data, "Encounters.lua"), "DR.Encounters")
     routes = lua_routes(os.path.join(data, "DefaultRoutes.lua"))
     ours = lua_assign(os.path.join(ROOT, "addons", "DungeonNav", "Data.lua"), "ns.Dungeons")
 
-    out = {}
+    out, levels, new = {}, {}, {}
     for dg in dungeons:
         iid = dg["instanceID"]
-        if iid not in ours:
-            continue
-        first_tile = {fl["tiles"][0]: i + 1 for i, fl in enumerate(items(ours[iid]["floors"]))}
+        lv = items(dg.get("levels"))
+        if lv:
+            old = levels.get(iid)
+            levels[iid] = (min(old[0], lv[0]), max(old[1], lv[1])) if old else (lv[0], lv[1])
         fmap = {}
-        for uim in items(dg["floors"]):
-            fl = floors.get(uim)
-            if fl and fl.get("tiles") and items(fl["tiles"])[0] in first_tile:
-                fmap[uim] = first_tile[items(fl["tiles"])[0]]
+        if iid in ours:
+            first_tile = {fl["tiles"][0]: i + 1 for i, fl in enumerate(items(ours[iid]["floors"]))}
+            for uim in items(dg["floors"]):
+                fl = floors.get(uim) or pictures.get(uim)
+                if fl and fl.get("tiles") and items(fl["tiles"])[0] in first_tile:
+                    fmap[uim] = first_tile[items(fl["tiles"])[0]]
+        else:
+            # 포에버 신규 던전: 게임 지도 그림이 없다 → 게임 미니맵 그림 조각으로 그린다
+            nd = new.setdefault(iid, {"name": ko(dg, "name"), "raid": bool(dg.get("raid")), "floors": []})
+            fl_list = items(dg["floors"])
+            for uim in fl_list:
+                pic = pictures.get(uim) or floors.get(uim) or {}
+                name = (ko(pic, "name") or "") if len(fl_list) > 1 else ""
+                pieces = [items(pc) for pc in items(minimaps.get(uim, []))]
+                nd["floors"].append((name, pieces))
+                fmap[uim] = len(nd["floors"])
         if not fmap:
             continue
-        g = out.setdefault(iid, {"wings": [], "rooms": [], "bosses": [], "entrances": []})
+        g = out.setdefault(iid, {"wings": [], "rooms": [], "bosses": [], "entrances": [], "paths": [], "links": [], "notes": []})
         key = dg["key"]
         g["wings"].append((key, ko(dg, "name"), sorted(set(fmap.values()))))
         for room in items(rooms.get(key, [])):
@@ -181,6 +211,16 @@ def main(fdr):
                 first = min(mains, key=lambda p: p.get("t0") or 0)
                 pts = items(first.get("pts"))
                 g["entrances"].append((key, fmap[first["floor"]], pts[0], pts[1]))
+            for pth in items(route.get("paths")):
+                if pth.get("floor") in fmap and len(items(pth.get("pts"))) >= 4:
+                    g["paths"].append((key, pth.get("kind") or "main", fmap[pth["floor"]], pth.get("t0"), pth.get("t1"),
+                                       items(pth["pts"]), ko(pth, "title")))
+            for ln in items(route.get("links")):
+                if ln.get("floor") in fmap and ln.get("to") in fmap:
+                    g["links"].append((fmap[ln["floor"]], ln["x"], ln["y"], fmap[ln["to"]], ln.get("label") or ""))
+            for nt in items(route.get("notes")):
+                if nt.get("floor") in fmap and ko(nt, "text"):
+                    g["notes"].append((fmap[nt["floor"]], nt["x"], nt["y"], ko(nt, "text")))
             for st in items(route.get("stops")):
                 if st.get("kind") not in ("boss", "optional", "rare") or st.get("floor") not in fmap:
                     continue
@@ -189,7 +229,6 @@ def main(fdr):
                 g["bosses"].append((key, fmap[st["floor"]], st["x"], st["y"], ko(st, "name"), encs,
                                     st.get("kind") != "boss", ko(st, "note")))
         # 동선에 없는 우두머리 (위치 없이 목록·자동 체크만)
-        wing_floors = set(fmap.values())
         for e in items(encounters.get(iid, [])):
             ids = items(e.get("ids"))
             if used.intersection(ids):
@@ -200,20 +239,41 @@ def main(fdr):
                 continue
             g["bosses"].append((key, None, None, None, ko(e, "name"), ids, False, None))
             used.update(ids)
-        del wing_floors
 
     path = os.path.join(ROOT, "addons", "DungeonNav", "Guide.lua")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("-- 자동 생성 파일: tools/fdr/gen_dungeon_guide.py. 손으로 고치지 말 것.\n")
         f.write("-- 출처: Forever Dungeon Routes (Checkov23), MIT License, https://github.com/Checkov23/ForeverDungeonRoutes\n")
-        f.write("--   방 영역(게임의 WMOAreaTable/WMO 그룹 박스에서 뽑은 것), 우두머리 위치·순서·메모, 입구.\n")
+        f.write("--   방 영역(게임의 WMOAreaTable/WMO 그룹 박스에서 뽑은 것), 우두머리 위치·순서·메모, 입구, 추천 동선,\n")
+        f.write("--   신규 던전의 게임 미니맵 그림 배치(그림은 게임 파일, FileDataID 로만 가리킨다).\n")
+        f.write("-- 좌표는 모두 층 지도 0~1 (1002x668 기준). 층 = 던전 네비의 층 번호.\n")
+        f.write("local _, ns = ...\n\n")
+        f.write("-- [instanceMapID] = { 최소 레벨, 최대 레벨 }\nns.Levels = {\n")
+        for iid in sorted(levels):
+            f.write("  [%d] = { %d, %d },\n" % (iid, levels[iid][0], levels[iid][1]))
+        f.write("}\n\n")
+        f.write("-- 포에버 신규 던전 (게임 지도 그림 없음)\n")
+        f.write("-- floors = { {name, pieces = { {파일, x, y, 너비, 높이, ULx, ULy, LLx, LLy, URx, URy, LRx, LRy, 겹 순서} }} }  (px, 1002x668)\n")
+        f.write("ns.NewDungeons = {\n")
+        for iid in sorted(new, key=lambda i: (levels.get(i, (99,))[0], i)):
+            nd = new[iid]
+            f.write("  [%d] = { name = %s, kind = %s, floors = {\n" % (iid, lstr(nd["name"]), lstr("raid" if nd["raid"] else "dungeon")))
+            for name, pieces in nd["floors"]:
+                f.write("    { name = %s, pieces = {\n" % lstr(name))
+                for pc in pieces:
+                    f.write("      { %d, %s },\n" % (pc[0], ", ".join(num(v, 4) for v in pc[1:])))
+                f.write("    } },\n")
+            f.write("  } },\n")
+        f.write("}\n\n")
         f.write("-- [instanceMapID] = {\n")
-        f.write("--   wings = { {key, 이름, {층...}} }            날개(붉은십자군·혈투의 전장처럼 한 인스턴스에 여럿)\n")
-        f.write("--   rooms = { {이름, 영어 이름, { {층, u, v, 너비px, 높이px, 각도} }} }   u,v = 지도 0~1, 1002x668 기준\n")
+        f.write("--   wings = { {key, 이름, {층...}} }        날개(붉은십자군·혈투의 전장처럼 한 인스턴스에 여럿)\n")
+        f.write("--   rooms = { {이름, 영어 이름, { {층, u, v, 너비px, 높이px, 각도} }} }\n")
         f.write("--   bosses = { {날개, 층, x, y, 이름, {보스 전투 ID}, 선택, 메모} }   동선 순서. 층이 nil 이면 위치 모름\n")
         f.write("--   entrances = { {날개, 층, x, y} }\n")
+        f.write("--   paths = { {날개, main/side, 층, t0, t1, {x, y, x, y, ...}, 제목} }   t0~t1 = 전체 동선 중 위치(색)\n")
+        f.write("--   links = { {층, x, y, 가는 층, 표시} } 층 이동 지점,  notes = { {층, x, y, 메모} }\n")
         f.write("-- }\n")
-        f.write("local _, ns = ...\nns.Guide = {\n")
+        f.write("ns.Guide = {\n")
         for iid in sorted(out):
             g = out[iid]
             f.write("  [%d] = {\n" % iid)
@@ -230,13 +290,26 @@ def main(fdr):
                     lstr(name), ", ".join(map(str, encs)), "true" if opt else "false", lstr(note)))
             f.write("    },\n    entrances = { %s },\n" % ", ".join(
                 "{ %s, %d, %s, %s }" % (lstr(k), fl, num(x), num(y)) for k, fl, x, y in g["entrances"]))
-            f.write("  },\n")
+            f.write("    paths = {\n")
+            for wing, kind, fl, t0, t1, pts, title in g["paths"]:
+                f.write("      { %s, %s, %d, %s, %s, { %s }, %s },\n" % (
+                    lstr(wing), lstr(kind), fl, "nil" if t0 is None else num(t0), "nil" if t1 is None else num(t1),
+                    pts_str(pts), lstr(title)))
+            f.write("    },\n    links = { %s },\n" % ", ".join(
+                "{ %d, %s, %s, %d, %s }" % (fl, num(x), num(y), to, lstr(lb)) for fl, x, y, to, lb in g["links"]))
+            f.write("    notes = {\n")
+            for fl, x, y, text in g["notes"]:
+                f.write("      { %d, %s, %s, %s },\n" % (fl, num(x), num(y), lstr(text)))
+            f.write("    },\n  },\n")
         f.write("}\n")
     for iid in sorted(out):
         g = out[iid]
-        print("%4d %-16s 날개 %d 방 %2d 우두머리 %2d (위치 %2d) 입구 %d" % (
-            iid, ours[iid]["name"][:8], len(g["wings"]), len(g["rooms"]), len(g["bosses"]),
-            sum(1 for b in g["bosses"] if b[1] is not None), len(g["entrances"])))
+        name = (ours.get(iid) or new.get(iid) or {}).get("name", "?")
+        extra = ("  [신규 조각 " + ",".join(str(len(fl[1])) for fl in new[iid]["floors"]) + "]") if iid in new else ""
+        print("%4d %-14s 날개 %d 방 %2d 보스 %2d(위치 %2d) 입구 %d 동선 %2d 층이동 %d 메모 %d%s" % (
+            iid, name[:7], len(g["wings"]), len(g["rooms"]), len(g["bosses"]),
+            sum(1 for b in g["bosses"] if b[1] is not None), len(g["entrances"]), len(g["paths"]), len(g["links"]),
+            len(g["notes"]), extra))
     print("→", path)
 
 
