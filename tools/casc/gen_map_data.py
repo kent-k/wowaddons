@@ -11,7 +11,9 @@
    → ns.Dungeons[uiMapID] = { {x, y, 인스턴스 mapID, 공격대면 1}, ... }
 4) 영혼의 치유사: QuestieDB(Forever) NPC 6491 의 위치 (GPLv3, 출처 표기)
    → ns.SpiritHealers[uiMapID] = { x, y, x, y, ... }
-   python -I tools/casc/gen_map_data.py [foreverNpcDB.lua]   (주면 영혼의 치유사도 만든다)
+5) 경매장·은행·직업 훈련사(특성 초기화)·전문기술 훈련사: 같은 QuestieDB NPC 데이터 + 한글 이름(koKR)
+   → ns.Npcs[uiMapID] = { {x, y, 종류, 직업, 등급, 진영, 이름, 직함}, ... }
+   python -I tools/casc/gen_map_data.py [foreverNpcDB.lua koKR.lua]   (주면 NPC 들도 만든다)
 
 세계 좌표 → 지도 좌표는 UiMapAssignment 의 영역으로 바꾼다. 지역 지도 영역은 서로 겹치므로
 그 점이 실제로 어느 지역 땅인지는 지도 조각(오버레이) 안에 드는지로 고른다. 대륙 지도에는 늘 찍는다.
@@ -26,6 +28,7 @@ ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import casc  # noqa: E402
 import wdc5  # noqa: E402
+import npc_poi  # noqa: E402
 from wdc5 import f32  # noqa: E402
 
 WORLDMAPOVERLAY = 1134579
@@ -174,6 +177,12 @@ def spirit_healers(npc_path, assign):
     return out
 
 
+def lua_str(v):
+    if v is None or v == "":
+        return "nil"
+    return '"%s"' % str(v).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def lua_list(xs):
     return "{" + ", ".join(str(x) for x in xs) + "}"
 
@@ -186,6 +195,7 @@ def main():
     tr = transports(c, assign, ov)
     dn = dungeons(c, assign, ov)
     sh = spirit_healers(sys.argv[1], assign) if len(sys.argv) > 1 else {}
+    npcs = npc_poi.npc_pois(sys.argv[1], sys.argv[2], assign) if len(sys.argv) > 2 else {}
     path = os.path.join(ROOT, "addons", "MapKit", "Data.lua")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("-- tools/casc/gen_map_data.py 가 게임 데이터(%s)에서 만든 파일. 손으로 고치지 말 것.\n" % casc.BUILD_VERSION)
@@ -216,10 +226,22 @@ def main():
         f.write("ns.SpiritHealers = {\n")
         for m in sorted(sh):
             f.write("  [%d] = { %s },\n" % (m, ", ".join("%s, %s" % p for p in sh[m])))
+        f.write("}\n\n")
+        f.write("-- NPC: QuestieDB data/Forever + l10n koKR, GPLv3 조건으로 사용\n")
+        f.write("-- [uiMapID] = { {x, y, 종류(auction/bank/class/prof), 직업, 등급(1 기본/2 숙련/3 전문), 진영, 이름, 직함} }\n")
+        f.write("ns.Npcs = {\n")
+        for m in sorted(npcs):
+            rows = [p for p in npcs[m] if p[2] != "spirit"]
+            if not rows:
+                continue
+            f.write("  [%d] = {\n" % m)
+            for x, y, kind, cls, grade, fac, name, sub in sorted(rows, key=lambda t: (t[2], t[0], t[1])):
+                f.write("    {%s, %s, %s, %s, %d, %s, %s, %s},\n" % (x, y, lua_str(kind), lua_str(cls), grade, lua_str(fac), lua_str(name), lua_str(sub)))
+            f.write("  },\n")
         f.write("}\n")
     n = sum(len(v) for v in ov.values())
     print("지도 %d곳, 조각 %d개, 탈것 정지 지점 %d개 → %s" % (len(ov), n, sum(len(v) for v in tr.values()), path))
-    print("던전 입구 %d개, 영혼의 치유사 %d곳" % (sum(len(v) for v in dn.values()), sum(len(v) for v in sh.values())))
+    print("던전 입구 %d개, 영혼의 치유사 %d곳, NPC %d" % (sum(len(v) for v in dn.values()), sum(len(v) for v in sh.values()), sum(len(v) for v in npcs.values())))
     for m in sorted(tr):
         for t in tr[m]:
             print("  탈것", m, t)

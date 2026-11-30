@@ -17,6 +17,10 @@ local OPTIONS = {
   { "dungeons", "던전·공격대 입구", true },
   { "flights", "비행 조련사", true },
   { "spirits", "영혼의 치유사", false },
+  { "auction", "경매장·은행", true },
+  { "trainers", "내 직업 훈련사 (특성 초기화)", true },
+  { "profs", "전문기술 훈련사", false },
+  { "fishing", "낚시 숙련도", true },
   { "levels", "지역 레벨", true },
   { "tint", "안 가 본 곳 푸르게", true },
   { "unlock", "지도 옮기기·크기 조절", true },
@@ -36,6 +40,10 @@ local ICON = {
   raid = { "Raid", 136222 },
   flight = { "TaxiNode_Neutral", 136456 },
   spirit = { nil, "Interface\\Icons\\Spell_Holy_Resurrection" },
+  auction = { nil, 136452 },   -- interface/minimap/tracking/auctioneer
+  bank = { nil, 136453 },      -- tracking/banker
+  class = { nil, 136455 },     -- tracking/class
+  prof = { nil, 136463 },      -- tracking/profession
 }
 local KIND_TEXT = { boat = "배", zeppelin = "비행선", tram = "지하철" }
 
@@ -108,6 +116,16 @@ local function pinEnter(self)
     GameTooltip:AddLine("비행 조련사", 0.4, 1, 0.4)
   elseif k == "spirit" then
     GameTooltip:SetText("영혼의 치유사", 0.6, 0.8, 1)
+  elseif k == "auction" then
+    GameTooltip:SetText("경매장", 1, 0.82, 0)
+    GameTooltip:AddLine(info.name, 1, 1, 1)
+  elseif k == "bank" then
+    GameTooltip:SetText("은행", 1, 0.82, 0)
+    GameTooltip:AddLine(info.name, 1, 1, 1)
+  elseif k == "class" or k == "prof" then
+    GameTooltip:SetText(info.name, 1, 1, 1)
+    if info.sub then GameTooltip:AddLine(info.sub, 0.4, 1, 0.4) end
+    if k == "class" then GameTooltip:AddLine("기술 배우기, 특성 초기화 (말 걸어서)", 0.8, 0.8, 0.8, true) end
   else
     GameTooltip:SetText((KIND_TEXT[k] or "탈것") .. " 타는 곳", 1, 1, 1)
     GameTooltip:AddLine("→ " .. names(info.to), 0.4, 1, 0.4, true)
@@ -162,7 +180,7 @@ local function style(b, info)
   elseif info.kind == "spirit" then
     b:SetSize(14, 14)
     b.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  elseif info.kind == "flight" then
+  elseif info.kind == "flight" or info.kind == "auction" or info.kind == "bank" or info.kind == "class" or info.kind == "prof" then
     b:SetSize(16, 16)
   else
     b:SetSize(20, 20)
@@ -211,6 +229,21 @@ local function collect(id)
       local x, y = p and p.x, p and p.y
       if x and myFactionOK(n.faction) then
         add({ kind = "flight", x = x * 100, y = y * 100, name = n.name, atlas = n.atlasName })
+      end
+    end
+  end
+  local npcs = ns.Npcs and ns.Npcs[id]
+  if npcs and (db.auction or db.trainers or db.profs) then
+    local _, myClass = UnitClass("player")
+    local myFac = (UnitFactionGroup("player") == "Horde") and "H" or "A"
+    for _, n in ipairs(npcs) do
+      local x, y, kind, cls, grade, fac, name, sub = n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8]
+      if fac and fac:find(myFac, 1, true) then
+        if ((kind == "auction" or kind == "bank") and db.auction)
+          or (kind == "class" and db.trainers and cls == myClass)
+          or (kind == "prof" and db.profs) then
+          add({ kind = kind, x = x, y = y, name = name, sub = sub, grade = grade })
+        end
       end
     end
   end
@@ -280,8 +313,12 @@ local panel, levelFS, boxes = nil, nil, {}
 
 function ns.UpdateLevelText(id)
   if not levelFS then return end
+  local parts = {}
   local lv = db.levels and levelText(ns.ZoneLevels[id])
-  levelFS:SetText(lv and (ns.MapName(id) .. "  " .. lv) or "")
+  if lv then parts[#parts + 1] = lv end
+  local fish = db.fishing and ns.FishingLevels[id]
+  if fish then parts[#parts + 1] = "낚시 " .. fish end
+  levelFS:SetText(#parts > 0 and (ns.MapName(id) .. "  " .. table.concat(parts, "  ·  ")) or "")
 end
 
 local function syncBoxes()
@@ -358,10 +395,11 @@ local function onoff(v) return v and (OK .. "켬|r") or (NG .. "끔|r") end
 local CMD = {
   { "안개", "reveal" }, { "출구", "exits" }, { "탈것", "travel" }, { "던전", "dungeons" },
   { "비행", "flights" }, { "치유사", "spirits" }, { "레벨", "levels" }, { "색", "tint" },
+  { "경매장", "auction" }, { "훈련사", "trainers" }, { "전문기술", "profs" }, { "낚시", "fishing" },
   { "이동", "unlock" }, { "바탕", "noblack" },
 }
 local ALIAS = { fog = "reveal", exit = "exits", travel = "travel", dungeon = "dungeons", flight = "flights",
-  spirit = "spirits", level = "levels", tint = "tint", move = "unlock", black = "noblack" }
+  spirit = "spirits", level = "levels", auction = "auction", trainer = "trainers", prof = "profs", fishing = "fishing", tint = "tint", move = "unlock", black = "noblack" }
 
 local function help()
   say("버전 " .. ns.VERSION .. " — 큰 지도(M)에 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구·비행 조련사를 표시합니다.")

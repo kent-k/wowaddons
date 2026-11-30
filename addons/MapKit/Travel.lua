@@ -95,3 +95,16 @@ ns.DungeonLevels = {
   [531] = { 60, 60 }, [533] = { 60, 60 },
 }
 ns.HIDDEN_INSTANCES = { [44] = true }   -- 옛 붉은십자군 수도원 (189 와 같은 자리, 안 씀)
+
+-- 낚시: 물고기가 도망가지 않으려면 필요한 숙련도 (대략, 클래식 낚시 안내 기준. 게임 데이터에 없다)
+ns.FishingLevels = {
+  [ELWYNN] = 1, [DUNMOROGH] = 1, [TIRISFAL] = 1, [DUROTAR] = 1, [MULGORE] = 1, [TELDRASSIL] = 1,
+  [STORMWIND] = 1, [IRONFORGE] = 1, [ORGRIMMAR] = 1, [THUNDERBLUFF] = 1, [UNDERCITY] = 1, [1457] = 1,
+  [WESTFALL] = 55, [LOCH] = 55, [SILVERPINE] = 55, [DARKSHORE] = 55, [BARRENS] = 55,
+  [REDRIDGE] = 55, [STONETALON] = 55, [DUSKWOOD] = 55, [ASHENVALE] = 55, [WETLANDS] = 55, [HILLSBRAD] = 55,
+  [ALTERAC] = 130, [ARATHI] = 130, [DESOLACE] = 130, [STV] = 130, [SWAMP] = 130, [DUSTWALLOW] = 130, [NEEDLES] = 130,
+  [BADLANDS] = 130,
+  [HINTERLANDS] = 205, [FERALAS] = 205, [TANARIS] = 205, [AZSHARA] = 205, [FELWOOD] = 205, [UNGORO] = 205,
+  [BLASTED] = 205, [BURNING] = 205, [WPL] = 205, [EPL] = 205, [DEADWIND] = 205, [SILITHUS] = 205,
+  [WINTERSPRING] = 205, [MOONGLADE] = 205,
+}
