@@ -3,6 +3,8 @@
 local _, ns = ...
 
 local hooked = {}
+-- 핀마다 우리가 만든 텍스처 목록. 블리자드 핀 표에 필드를 쓰지 않으려고 따로 둔다 (전투 중 차단 방지)
+local pools = setmetatable({}, { __mode = "k" })
 
 local function layerOf(pin, mapID)
   local layers = C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(mapID)
@@ -34,10 +36,10 @@ local function fileSize(px)
 end
 
 local function draw(pin)
-  local pool = pin.MapKitTextures
+  local pool = pools[pin]
   if not pool then
     pool = {}
-    pin.MapKitTextures = pool
+    pools[pin] = pool
   end
   for _, t in ipairs(pool) do t:Hide() end
   if not ns.Enabled("reveal") then return end
@@ -79,7 +81,13 @@ local function draw(pin)
             n = n + 1
             local t = pool[n]
             if not t then
-              t = pin:CreateTexture(nil, "ARTWORK")
+              local layer = "ARTWORK"
+              local dp = pin.dataProvider
+              if dp and dp.GetDrawLayer then
+                local ok, l = pcall(dp.GetDrawLayer, dp)
+                if ok and l then layer = l end
+              end
+              t = pin:CreateTexture(nil, layer)
               pool[n] = t
             end
             t:ClearAllPoints()

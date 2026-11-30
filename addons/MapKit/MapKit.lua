@@ -19,6 +19,8 @@ local OPTIONS = {
   { "spirits", "영혼의 치유사", false },
   { "levels", "지역 레벨", true },
   { "tint", "안 가 본 곳 푸르게", true },
+  { "unlock", "지도 옮기기·크기 조절", true },
+  { "noblack", "전체 지도 검은 바탕 없애기", true },
 }
 local LABEL = {}
 for _, o in ipairs(OPTIONS) do LABEL[o[1]] = o[2] end
@@ -77,43 +79,13 @@ local function levelText(lv)
 end
 
 -- 지도 아이콘 -------------------------------------------------------------------------
+-- 블리자드 지도 핀 시스템(AddDataProvider)에 끼어들지 않고, 지도 그림(캔버스) 위에 우리 버튼을 직접 올린다.
+-- 블리자드 지도 표에 값을 쓰면 전투 중 차단 오류가 날 수 있어서다.
 
-MapKitPinMixin = CreateFromMixins(MapCanvasPinMixin)
+local holder, pool, used, pins = nil, {}, 0, {}
+local lastMap, lastW, lastScale
 
-function MapKitPinMixin:OnLoad()
-  pcall(self.UseFrameLevelType, self, "PIN_FRAME_LEVEL_AREA_POI")
-  pcall(self.SetScalingLimits, self, 1, 1.0, 1.25)
-end
-
-function MapKitPinMixin:OnAcquired(info)
-  self.info = info
-  self:SetPosition(info.x / 100, info.y / 100)
-  self.Icon:SetVertexColor(1, 1, 1)
-  self.Label:ClearAllPoints()
-  self.Label:Hide()
-  local atlased = setIcon(self.Icon, info.kind, info.atlas)
-  if info.kind == "exit" then
-    self:SetSize(24, 24)
-    -- 지도 가운데에서 바깥쪽을 가리키게 (화살표 그림은 위쪽 = 0)
-    local a = math.atan2(50 - info.y, info.x - 50)
-    self.Icon:SetRotation(a - math.pi / 2)
-    self.Icon:SetVertexColor(1, 0.85, 0.2)
-    self.Label:SetText(names(info.to))
-    if info.y > 80 then self.Label:SetPoint("BOTTOM", self, "TOP", 0, 0)
-    else self.Label:SetPoint("TOP", self, "BOTTOM", 0, 0) end
-    self.Label:Show()
-  elseif info.kind == "spirit" then
-    self:SetSize(14, 14)
-    self.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  elseif info.kind == "flight" then
-    self:SetSize(16, 16)
-  else
-    self:SetSize(20, 20)
-    if not atlased then self.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
-  end
-end
-
-function MapKitPinMixin:OnMouseEnter()
+local function pinEnter(self)
   local info = self.info
   if not info then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -144,30 +116,78 @@ function MapKitPinMixin:OnMouseEnter()
   GameTooltip:Show()
 end
 
-function MapKitPinMixin:OnMouseLeave()
-  GameTooltip:Hide()
-end
-
-function MapKitPinMixin:OnClick(button)
+local function pinClick(self, button)
   local info = self.info
   if button ~= "LeftButton" or not info then return end
-  if (info.kind == "dungeon" or info.kind == "raid") then
-    if DungeonNav_Open and DungeonNav_Open(info.id) then return end
+  if info.kind == "dungeon" or info.kind == "raid" then
+    if DungeonNav_Open then DungeonNav_Open(info.id) end
   elseif info.to and info.to[1] then
-    self:GetMap():SetMapID(info.to[1])
+    WorldMapFrame:SetMapID(info.to[1])
   end
 end
 
--- 지도에 아이콘을 채우는 데이터 제공자 ----------------------------------------------------
-
-local Provider = CreateFromMixins(MapCanvasDataProviderMixin)
-
-function Provider:RemoveAllData()
-  self:GetMap():RemoveAllPinsByTemplate("MapKitPinTemplate")
+local function acquire()
+  used = used + 1
+  local b = pool[used]
+  if not b then
+    b = CreateFrame("Button", nil, holder)
+    b.Icon = b:CreateTexture(nil, "ARTWORK")
+    b.Icon:SetAllPoints()
+    b.Label = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.Label:SetShadowOffset(1, -1)
+    b:RegisterForClicks("LeftButtonUp")
+    b:SetScript("OnEnter", pinEnter)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:SetScript("OnClick", pinClick)
+    pool[used] = b
+  end
+  return b
 end
 
-function Provider:OnMapChanged()
-  self:RefreshAllData()
+local function style(b, info)
+  b.info = info
+  b.Icon:SetVertexColor(1, 1, 1)
+  b.Label:ClearAllPoints()
+  b.Label:Hide()
+  local atlased = setIcon(b.Icon, info.kind, info.atlas)
+  if info.kind == "exit" then
+    b:SetSize(24, 24)
+    -- 지도 가운데에서 바깥쪽을 가리키게 (화살표 그림은 위쪽 = 0)
+    b.Icon:SetRotation(math.atan2(50 - info.y, info.x - 50) - math.pi / 2)
+    b.Icon:SetVertexColor(1, 0.85, 0.2)
+    b.Label:SetText(names(info.to))
+    if info.y > 80 then b.Label:SetPoint("BOTTOM", b, "TOP", 0, 0)
+    else b.Label:SetPoint("TOP", b, "BOTTOM", 0, 0) end
+    b.Label:Show()
+  elseif info.kind == "spirit" then
+    b:SetSize(14, 14)
+    b.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  elseif info.kind == "flight" then
+    b:SetSize(16, 16)
+  else
+    b:SetSize(20, 20)
+    if not atlased then b.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+  end
+end
+
+-- 확대해도 아이콘은 비슷한 크기로 (캔버스 배율의 반대로)
+local function canvasScale()
+  local sc = WorldMapFrame.ScrollContainer
+  local ok, v = pcall(function() return sc:GetCanvasScale() end)
+  return (ok and v and v > 0) and v or 1
+end
+
+local function layout()
+  local w, h = holder:GetWidth(), holder:GetHeight()
+  local cs = canvasScale()
+  local s = math.min(1.6, math.max(0.6, 1 / cs))
+  lastW, lastScale = w, cs
+  for i = 1, used do
+    local b = pool[i]
+    b:SetScale(s)
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", holder, "TOPLEFT", b.info.x / 100 * w / s, -b.info.y / 100 * h / s)
+  end
 end
 
 local function myFactionOK(f)
@@ -177,13 +197,9 @@ local function myFactionOK(f)
   return (f == 1 and mine == "Horde") or (f == 2 and mine == "Alliance")
 end
 
-function Provider:RefreshAllData()
-  self:RemoveAllData()
-  local map = self:GetMap()
-  local id = map:GetMapID()
-  if not id or not db then return end
-  local function add(info) map:AcquirePin("MapKitPinTemplate", info) end
-
+local function collect(id)
+  wipe(pins)
+  local function add(info) pins[#pins + 1] = info end
   if db.spirits then
     local s = ns.SpiritHealers[id]
     if s then for i = 1, #s, 2 do add({ kind = "spirit", x = s[i], y = s[i + 1] }) end end
@@ -218,14 +234,47 @@ function Provider:RefreshAllData()
   if db.exits and ns.Exits[id] then
     for _, e in ipairs(ns.Exits[id]) do add({ kind = "exit", x = e[1], y = e[2], to = e[3] }) end
   end
+end
+
+local function refresh()
+  for i = 1, used do pool[i]:Hide() end
+  used = 0
+  local id = WorldMapFrame:GetMapID()
+  lastMap = id
+  if not id or not db then return end
+  collect(id)
+  for _, info in ipairs(pins) do
+    local b = acquire()
+    style(b, info)
+    b:Show()
+  end
+  layout()
   if ns.UpdateLevelText then ns.UpdateLevelText(id) end
 end
 
+-- 다음 프레임에 다시 채운다 (설정을 바꿨을 때)
 function ns.RefreshPins()
-  if WorldMapFrame and WorldMapFrame:IsShown() then Provider:RefreshAllData() end
+  lastMap = nil
 end
 
--- 큰 지도 왼쪽 위: 지역 레벨 + [지도 도우미] 버튼 → 체크 상자 목록 ------------------------------
+local function buildHolder()
+  local canvas = WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas()
+  if not canvas then return end
+  holder = CreateFrame("Frame", nil, canvas)
+  holder:SetAllPoints(canvas)
+  holder:SetFrameLevel(canvas:GetFrameLevel() + 1000)
+  -- 지도가 열려 있는 동안만 돈다: 지역이 바뀌면 다시 채우고, 확대/크기가 바뀌면 다시 놓는다
+  holder:SetScript("OnUpdate", function()
+    local id = WorldMapFrame:GetMapID()
+    if id ~= lastMap then
+      refresh()
+    elseif holder:GetWidth() ~= lastW or canvasScale() ~= lastScale then
+      layout()
+    end
+  end)
+end
+
+-- 큰 지도 왼쪽 위: [지도 도우미] 버튼 → 체크 상자 목록, 옆에 지역 레벨 ------------------------------
 
 local panel, levelFS, boxes = nil, nil, {}
 
@@ -240,9 +289,9 @@ local function syncBoxes()
 end
 
 local function buildPanel()
-  local holder = WorldMapFrame.ScrollContainer or WorldMapFrame
+  local area = WorldMapFrame.ScrollContainer or WorldMapFrame
   local top = CreateFrame("Frame", nil, WorldMapFrame)
-  top:SetPoint("TOPLEFT", holder, "TOPLEFT", 6, -6)
+  top:SetPoint("TOPLEFT", area, "TOPLEFT", 6, -6)
   top:SetSize(200, 22)
   top:SetFrameStrata("HIGH")
 
@@ -256,7 +305,7 @@ local function buildPanel()
 
   panel = CreateFrame("Frame", nil, top, "BackdropTemplate")
   panel:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
-  panel:SetSize(170, #OPTIONS * 20 + 10)
+  panel:SetSize(190, #OPTIONS * 20 + 10)
   if panel.SetBackdrop then
     panel:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
     panel:SetBackdropColor(0, 0, 0, 0.75)
@@ -280,6 +329,7 @@ local function buildPanel()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("지도 도우미")
     GameTooltip:AddLine("눌러서 표시할 것 고르기. 명령어: /지도", 1, 1, 1)
+    GameTooltip:AddLine("지도 옮기기 = 제목 줄 끌기, 크기 = 오른쪽 아래 모서리 끌기", 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
   end)
   btn:SetScript("OnLeave", GameTooltip_Hide)
@@ -294,6 +344,8 @@ function ns.Set(key, value)
   syncBoxes()
   if key == "reveal" or key == "tint" then
     if ns.RedrawReveal then ns.RedrawReveal() end
+  elseif key == "unlock" or key == "noblack" then
+    if ns.ApplyMapFrame then ns.ApplyMapFrame() end
   else
     ns.RefreshPins()
   end
@@ -306,14 +358,18 @@ local function onoff(v) return v and (OK .. "켬|r") or (NG .. "끔|r") end
 local CMD = {
   { "안개", "reveal" }, { "출구", "exits" }, { "탈것", "travel" }, { "던전", "dungeons" },
   { "비행", "flights" }, { "치유사", "spirits" }, { "레벨", "levels" }, { "색", "tint" },
+  { "이동", "unlock" }, { "바탕", "noblack" },
 }
-local ALIAS = { fog = "reveal", exit = "exits", travel = "travel", dungeon = "dungeons", flight = "flights", spirit = "spirits", level = "levels", tint = "tint" }
+local ALIAS = { fog = "reveal", exit = "exits", travel = "travel", dungeon = "dungeons", flight = "flights",
+  spirit = "spirits", level = "levels", tint = "tint", move = "unlock", black = "noblack" }
 
 local function help()
   say("버전 " .. ns.VERSION .. " — 큰 지도(M)에 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구·비행 조련사를 표시합니다.")
   for _, c in ipairs(CMD) do
     print(ns.TAG .. ("  %s/지도 %s|r  %s  지금 %s"):format(KEY, c[1], LABEL[c[2]], onoff(db[c[2]])))
   end
+  print(ns.TAG .. "  " .. KEY .. "/지도 초기화|r  지도 위치·크기 되돌리기")
+  print(ns.TAG .. "  지도 옮기기 = 제목 줄 끌기, 크기 = 오른쪽 아래 모서리 끌기 (작은 지도·전체 지도 따로 기억).")
   print(ns.TAG .. "  아이콘에 마우스를 올리면 설명, 누르면 그 지역 지도로 (던전은 던전 네비 지도).")
   print(ns.TAG .. "  큰 지도 왼쪽 위 [지도 도우미] 버튼으로도 켜고 끌 수 있습니다.")
   print(ns.TAG .. "  " .. DIM .. "출구·배 위치 일부는 대략입니다. 틀린 곳은 큰 지도 아래 '마우스 좌표'(편의 모음)를 알려 주세요.|r")
@@ -325,29 +381,52 @@ SlashCmdList.MAPKIT = function(msg)
   msg = strtrim(msg or ""):lower()
   local key = ALIAS[msg]
   for _, c in ipairs(CMD) do if c[1] == msg then key = c[2] end end
-  if key then ns.Set(key, not db[key]) else help() end
+  if msg == "초기화" or msg == "reset" then
+    if ns.ResetMapFrame and WorldMapFrame then ns.ResetMapFrame() end
+    say("지도 크기를 되돌렸습니다. 위치는 지도를 닫았다 다시 열면 원래 자리로 갑니다.")
+  elseif key then
+    ns.Set(key, not db[key])
+  else
+    help()
+  end
 end
 
 -- 시작 -----------------------------------------------------------------------------------
+-- 큰 지도(Blizzard_WorldMap)는 처음 열 때 로드될 수 있어서, 로드된 뒤에 붙인다
+
+local setupDone
+local function setup()
+  if setupDone or not WorldMapFrame or not db then return end
+  setupDone = true
+  buildHolder()
+  buildPanel()
+  WorldMapFrame:HookScript("OnShow", function()
+    syncBoxes()
+    ns.RefreshPins()
+  end)
+  if ns.HookReveal then ns.HookReveal() end
+  if ns.SetupMapFrame then ns.SetupMapFrame(db) end
+end
+
+local function worldMapLoaded()
+  local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+  if not WorldMapFrame then return false end
+  return not f or f("Blizzard_WorldMap") or WorldMapFrame.GetCanvas ~= nil
+end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
+    if arg1 == "Blizzard_WorldMap" then setup() return end
     if arg1 ~= ADDON then return end
     MapKitDB = MapKitDB or {}
     db = MapKitDB
     for _, o in ipairs(OPTIONS) do if db[o[1]] == nil then db[o[1]] = o[3] end end
+    if worldMapLoaded() then setup() end
   elseif event == "PLAYER_LOGIN" then
-    if not (WorldMapFrame and WorldMapFrame.AddDataProvider) then
-      say(NG .. "큰 지도를 찾지 못했습니다. 이 클라이언트에서는 동작하지 않습니다.|r")
-      return
-    end
-    WorldMapFrame:AddDataProvider(Provider)
-    buildPanel()
-    WorldMapFrame:HookScript("OnShow", syncBoxes)
-    if ns.HookReveal then ns.HookReveal() end
+    if worldMapLoaded() then setup() end
     if not db.welcomed then
       db.welcomed = true
       say("설치 감사합니다! 큰 지도(M)를 열면 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구가 표시됩니다. 사용법: " .. KEY .. "/지도|r")

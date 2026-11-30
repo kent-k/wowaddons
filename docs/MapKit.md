@@ -10,6 +10,7 @@
 | 비행 조련사 | `C_TaxiMap.GetTaxiNodesForMap(uiMapID)` (게임에서 바로), 내 진영 + 중립만 | 없음 |
 | 영혼의 치유사 | 같은 제공자 (기본 꺼짐) | `ns.SpiritHealers` ← QuestieDB(Forever) NPC 6491 (GPLv3) |
 | 지역 레벨 | 지도 왼쪽 위 [지도 도우미] 버튼 옆 글자, 출구 툴팁 | `Travel.lua` `ns.ZoneLevels` (클래식 레벨대) |
+| 지도 옮기기·크기 | `Frame.lua`: 제목 줄 끌기 = StartMoving, 오른쪽 아래 모서리 = SetScale (스크롤 영역 크기는 그대로). 블리자드 패널 관리자가 열 때마다 제자리에 붙이므로 `hooksecurefunc(WorldMapFrame, "SetPoint")` 뒤에 우리 위치를 다시 건다. 작은 지도/전체 지도 따로 저장. 전체 지도 검은 바탕(BlackoutFrame) 숨김 | SimpleMap(MIT) 방식 참고 |
 | 출구 | 같은 제공자. 지도 가운데에서 바깥을 가리키는 화살표 + 지역 이름 | `Travel.lua` `ns.Exits` — 게임 데이터에 없음. **손으로 넣은 대략 좌표**, 게임에서 확인하며 고친다 |
 
 - 데이터 다시 만들기 (게임 패치 후): `python -I tools/casc/gen_map_data.py <foreverNpcDB.lua>` (로컬, 게임 설치 필요. NPC 파일은 QuestieDB data/Forever 에서 받음). 빌드 번호는 `.build.info` 에서 자동으로 읽는다.
@@ -23,11 +24,19 @@ addons/MapKit/
   Data.lua      게임 데이터에서 생성 (손으로 고치지 말 것)
   Travel.lua    출구·손으로 넣은 탈것
   MapKit.lua    설정·명령어·핀·데이터 제공자·체크 상자
-  Pins.xml      MapKitPinTemplate
   Reveal.lua    안 가 본 곳 덧그리기
+  Frame.lua     지도 옮기기·크기 조절·검은 바탕
 ```
 
 ## 참고한 애드온
 - **Leatrix Maps** — 기능 목록만 참고 (안 가 본 곳, 던전/비행/탈것/영혼의 치유사/지역 출구, 지역 레벨). 라이선스가 "All Rights Reserved" 라 코드·좌표 표는 가져오지 않았다.
 - **SimpleMap** (MIT, 포에버 전용) — 안 가 본 곳을 같은 방식(MapExplorationPin 에 덧그리기)으로 해서, 이 클라이언트에서 그 방식이 통한다는 근거.
 - 지역 지도 영역은 서로 겹친다 → 점이 어느 지역 땅인지 지도 조각 안에 드는지로 판정 (`gen_map_data.place`). 경계면 양쪽 지도 모두에 찍는다.
+
+## 전투 중 차단 피하기 (v0.9.6)
+- 처음엔 `WorldMapFrame:AddDataProvider` + 핀 템플릿으로 아이콘을 올렸는데, 블리자드 지도 표에 애드온 값이 들어가면
+  지도 갱신이 오염되어 전투 중 보호 함수(SetPassThroughButtons) 호출이 막힐 수 있다 (SimpleMap 주석).
+  → 캔버스(`WorldMapFrame:GetCanvas()`) 위에 우리 프레임을 올리고, 지역/확대가 바뀌면 OnUpdate 로 감지해 다시 놓는다.
+- 지도 조각 텍스처 목록도 핀 표에 쓰지 않고 우리 쪽 weak 표에 둔다.
+- 큰 지도(Blizzard_WorldMap)는 처음 열 때 로드될 수 있다 → ADDON_LOADED("Blizzard_WorldMap") 에서 붙인다.
+  (v0.9.4~0.9.5 는 접속 때 지도가 없으면 아무것도 안 하고 끝났다.)
