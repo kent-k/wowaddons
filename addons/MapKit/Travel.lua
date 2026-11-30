@@ -60,14 +60,38 @@ ns.Exits = {
 }
 
 -- 게임 데이터에 없는 탈것: { 종류, {지역, x, y}, {지역, x, y} }  (양쪽에 서로를 가리키는 아이콘)
+-- 비행선 탑 = QuestieDB(Forever) 비행선 관리인 NPC 위치 (GPLv3). 스톰윈드 지하철 = Map.db2(369) 입구 좌표.
+-- 배 3곳은 손으로 넣은 대략 위치.
 ns.ManualTransports = {
   { "boat", { WETLANDS, 5.0, 63.5 }, { DUSTWALLOW, 71.5, 56.3 } },     -- 메네실 ↔ 테라모어
   { "boat", { BARRENS, 63.7, 38.6 }, { STV, 25.8, 73.1 } },            -- 톱니항 ↔ 무법항
   { "boat", { DARKSHORE, 33.2, 39.9 }, { TELDRASSIL, 55.0, 95.0 } },   -- 아우버다인 ↔ 루테란 마을
-  { "zeppelin", { DUROTAR, 50.9, 13.5 }, { TIRISFAL, 60.7, 58.8 } },   -- 오그리마 ↔ 언더시티
-  { "zeppelin", { DUROTAR, 50.6, 12.6 }, { STV, 31.4, 30.2 } },        -- 오그리마 ↔ 그롬골
-  { "zeppelin", { TIRISFAL, 61.9, 59.6 }, { STV, 31.6, 28.9 } },       -- 언더시티 ↔ 그롬골
-  { "tram", { STORMWIND, 63.9, 8.2 }, { IRONFORGE, 76.6, 51.2 } },     -- 깊은굴 지하철
+  { "zeppelin", { DUROTAR, 50.8, 13.5 }, { TIRISFAL, 60.7, 58.9 } },   -- 오그리마 ↔ 언더시티 (프레자 / 자페타)
+  { "zeppelin", { DUROTAR, 50.7, 12.9 }, { STV, 31.4, 29.9 } },        -- 오그리마 ↔ 그롬골 (스너크 / 네즈라즈)
+  { "zeppelin", { TIRISFAL, 61.8, 59.2 }, { STV, 31.5, 29.4 } },       -- 언더시티 ↔ 그롬골 (힌 덴버그 / 스키비)
+  { "tram", { STORMWIND, 69.4, 30.5 }, { IRONFORGE, 76.6, 51.2 } },    -- 깊은굴 지하철
 }
 
-ns.THUNDERBLUFF, ns.UNDERCITY = THUNDERBLUFF, UNDERCITY
+-- 지역 레벨 (클래식): [지역] = { 최소, 최대 }
+ns.ZoneLevels = {
+  [ELWYNN] = { 1, 10 }, [DUNMOROGH] = { 1, 10 }, [TIRISFAL] = { 1, 10 }, [DUROTAR] = { 1, 10 }, [MULGORE] = { 1, 10 }, [TELDRASSIL] = { 1, 10 },
+  [WESTFALL] = { 10, 20 }, [LOCH] = { 10, 20 }, [SILVERPINE] = { 10, 20 }, [DARKSHORE] = { 10, 20 }, [BARRENS] = { 10, 25 },
+  [REDRIDGE] = { 15, 25 }, [STONETALON] = { 15, 27 }, [DUSKWOOD] = { 18, 30 }, [ASHENVALE] = { 18, 30 },
+  [WETLANDS] = { 20, 30 }, [HILLSBRAD] = { 20, 30 }, [NEEDLES] = { 25, 35 },
+  [ALTERAC] = { 30, 40 }, [ARATHI] = { 30, 40 }, [DESOLACE] = { 30, 40 }, [STV] = { 30, 45 },
+  [BADLANDS] = { 35, 45 }, [SWAMP] = { 35, 45 }, [DUSTWALLOW] = { 35, 45 },
+  [HINTERLANDS] = { 40, 50 }, [FERALAS] = { 40, 50 }, [TANARIS] = { 40, 50 }, [SEARING] = { 43, 50 },
+  [BLASTED] = { 45, 55 }, [AZSHARA] = { 45, 55 }, [FELWOOD] = { 48, 55 }, [UNGORO] = { 48, 55 },
+  [BURNING] = { 50, 58 }, [WPL] = { 51, 58 }, [EPL] = { 53, 60 },
+  [DEADWIND] = { 55, 60 }, [SILITHUS] = { 55, 60 }, [WINTERSPRING] = { 55, 60 },
+}
+
+-- 던전 레벨 (클래식): [인스턴스 mapID] = { 최소, 최대 }
+ns.DungeonLevels = {
+  [389] = { 13, 18 }, [36] = { 17, 26 }, [43] = { 17, 24 }, [33] = { 22, 30 }, [48] = { 24, 32 }, [34] = { 24, 32 },
+  [47] = { 29, 38 }, [90] = { 29, 38 }, [189] = { 34, 45 }, [129] = { 37, 46 }, [70] = { 41, 51 }, [209] = { 44, 54 },
+  [349] = { 46, 55 }, [109] = { 50, 56 }, [230] = { 52, 60 }, [229] = { 55, 60 }, [429] = { 55, 60 }, [289] = { 58, 60 },
+  [329] = { 58, 60 }, [409] = { 60, 60 }, [249] = { 60, 60 }, [469] = { 60, 60 }, [309] = { 60, 60 }, [509] = { 60, 60 },
+  [531] = { 60, 60 }, [533] = { 60, 60 },
+}
+ns.HIDDEN_INSTANCES = { [44] = true }   -- 옛 붉은십자군 수도원 (189 와 같은 자리, 안 씀)

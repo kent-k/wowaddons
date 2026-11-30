@@ -1,4 +1,4 @@
--- 지도 도우미: 큰 지도에 출구(어디로 이어지는지)·배/비행선 아이콘, 설정, 명령어
+-- 지도 도우미: 큰 지도에 출구·배/비행선·던전 입구·비행 조련사·영혼의 치유사 아이콘, 지역 레벨, 설정, 명령어
 local ADDON, ns = ...
 ns.TAG = "|cff66ccff[지도 도우미]|r "
 ns.OK, ns.NG, ns.DIM, ns.KEY = "|cff44ff44", "|cffff5555", "|cffaaaaaa", "|cffffff00"
@@ -9,16 +9,50 @@ ns.say = say
 local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 ns.VERSION = (meta and meta(ADDON, "Version")) or "?"
 
-local DEFAULTS = { reveal = true, tint = true, exits = true, travel = true }
+-- 설정: 순서대로 지도 체크 상자에 나온다
+local OPTIONS = {
+  { "reveal", "안 가 본 곳 보이기", true },
+  { "exits", "출구 화살표", true },
+  { "travel", "배·비행선·지하철", true },
+  { "dungeons", "던전·공격대 입구", true },
+  { "flights", "비행 조련사", true },
+  { "spirits", "영혼의 치유사", false },
+  { "levels", "지역 레벨", true },
+  { "tint", "안 가 본 곳 푸르게", true },
+}
+local LABEL = {}
+for _, o in ipairs(OPTIONS) do LABEL[o[1]] = o[2] end
 local db
 
+-- 아이콘: 게임에 있는 아틀라스를 먼저 쓰고, 없으면 그림 파일
 local ICON = {
-  exit = 136431,        -- interface/minimap/minimaparrow (위쪽을 가리킴 → 돌려서 씀)
-  boat = 1686581,       -- interface/icons/inv_misc_anchor
-  zeppelin = 136456,    -- interface/minimap/tracking/flightmaster
-  tram = 136222,        -- interface/icons/spell_shadow_teleport
+  exit = { nil, 136431 },                                  -- interface/minimap/minimaparrow (위쪽 → 돌려서 씀)
+  boat = { "TaxiNode_Continent_Neutral", 1686581 },        -- 배 / inv_misc_anchor
+  zeppelin = { "TaxiNode_Continent_Horde", 136456 },       -- 비행선 / tracking/flightmaster
+  tram = { "TaxiNode_Continent_Alliance", 136222 },        -- 지하철 / spell_shadow_teleport
+  dungeon = { "Dungeon", 136222 },
+  raid = { "Raid", 136222 },
+  flight = { "TaxiNode_Neutral", 136456 },
+  spirit = { nil, "Interface\\Icons\\Spell_Holy_Resurrection" },
 }
 local KIND_TEXT = { boat = "배", zeppelin = "비행선", tram = "지하철" }
+
+local function hasAtlas(name)
+  return name and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) ~= nil
+end
+
+local function setIcon(tex, kind, atlas)
+  local a, file = (ICON[kind] or {})[1], (ICON[kind] or {})[2]
+  atlas = atlas or a
+  tex:SetRotation(0)
+  if hasAtlas(atlas) then
+    tex:SetAtlas(atlas)
+    return true
+  end
+  tex:SetTexture(file)
+  tex:SetTexCoord(0, 1, 0, 1)
+  return false
+end
 
 function ns.MapName(id)
   local info = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
@@ -29,6 +63,17 @@ local function names(ids)
   local t = {}
   for i, id in ipairs(ids) do t[i] = ns.MapName(id) end
   return table.concat(t, ", ")
+end
+
+local function instanceName(id)
+  local n = GetRealZoneText and GetRealZoneText(id)
+  if n and n ~= "" then return n end
+end
+
+local function levelText(lv)
+  if not lv then return nil end
+  if lv[1] == lv[2] then return "레벨 " .. lv[1] end
+  return ("레벨 %d~%d"):format(lv[1], lv[2])
 end
 
 -- 지도 아이콘 -------------------------------------------------------------------------
@@ -43,10 +88,10 @@ end
 function MapKitPinMixin:OnAcquired(info)
   self.info = info
   self:SetPosition(info.x / 100, info.y / 100)
-  self.Icon:SetTexture(ICON[info.kind])
-  self.Icon:SetRotation(0)
-  self.Icon:SetTexCoord(0, 1, 0, 1)
+  self.Icon:SetVertexColor(1, 1, 1)
   self.Label:ClearAllPoints()
+  self.Label:Hide()
+  local atlased = setIcon(self.Icon, info.kind, info.atlas)
   if info.kind == "exit" then
     self:SetSize(24, 24)
     -- 지도 가운데에서 바깥쪽을 가리키게 (화살표 그림은 위쪽 = 0)
@@ -57,11 +102,14 @@ function MapKitPinMixin:OnAcquired(info)
     if info.y > 80 then self.Label:SetPoint("BOTTOM", self, "TOP", 0, 0)
     else self.Label:SetPoint("TOP", self, "BOTTOM", 0, 0) end
     self.Label:Show()
+  elseif info.kind == "spirit" then
+    self:SetSize(14, 14)
+    self.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  elseif info.kind == "flight" then
+    self:SetSize(16, 16)
   else
     self:SetSize(20, 20)
-    self.Icon:SetVertexColor(1, 1, 1)
-    if info.kind ~= "zeppelin" then self.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
-    self.Label:Hide()
+    if not atlased then self.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
   end
 end
 
@@ -69,14 +117,30 @@ function MapKitPinMixin:OnMouseEnter()
   local info = self.info
   if not info then return end
   GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-  if info.kind == "exit" then
+  local k = info.kind
+  if k == "exit" then
     GameTooltip:SetText("출구 → " .. names(info.to), 1, 0.85, 0.2)
-    GameTooltip:AddLine("이쪽으로 가면 나오는 지역입니다 (대략 위치).", 1, 1, 1, true)
+    local lv = levelText(ns.ZoneLevels[info.to[1]])
+    if lv then GameTooltip:AddLine(lv, 1, 1, 1) end
+    GameTooltip:AddLine("이쪽으로 가면 나오는 지역입니다 (대략 위치).", 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("누르면 " .. ns.MapName(info.to[1]) .. " 지도로 넘어갑니다.", 0.6, 0.6, 0.6, true)
+  elseif k == "dungeon" or k == "raid" then
+    GameTooltip:SetText(info.name, 1, 0.82, 0)
+    GameTooltip:AddLine((k == "raid") and "공격대" or "던전", 1, 1, 1)
+    local lv = levelText(ns.DungeonLevels[info.id])
+    if lv then GameTooltip:AddLine(lv, 1, 1, 1) end
+    GameTooltip:AddLine("입구 근처 (유령이 되살아나는 곳)", 0.8, 0.8, 0.8)
+    if DungeonNav_Open then GameTooltip:AddLine("누르면 던전 네비로 던전 지도를 엽니다.", 0.6, 0.6, 0.6, true) end
+  elseif k == "flight" then
+    GameTooltip:SetText(info.name or "비행 조련사", 1, 1, 1)
+    GameTooltip:AddLine("비행 조련사", 0.4, 1, 0.4)
+  elseif k == "spirit" then
+    GameTooltip:SetText("영혼의 치유사", 0.6, 0.8, 1)
   else
-    GameTooltip:SetText((KIND_TEXT[info.kind] or "탈것") .. " 타는 곳", 1, 1, 1)
+    GameTooltip:SetText((KIND_TEXT[k] or "탈것") .. " 타는 곳", 1, 1, 1)
     GameTooltip:AddLine("→ " .. names(info.to), 0.4, 1, 0.4, true)
+    GameTooltip:AddLine("누르면 " .. ns.MapName(info.to[1]) .. " 지도로 넘어갑니다.", 0.6, 0.6, 0.6, true)
   end
-  GameTooltip:AddLine("누르면 " .. ns.MapName(info.to[1]) .. " 지도로 넘어갑니다.", 0.6, 0.6, 0.6, true)
   GameTooltip:Show()
 end
 
@@ -85,8 +149,12 @@ function MapKitPinMixin:OnMouseLeave()
 end
 
 function MapKitPinMixin:OnClick(button)
-  if button == "LeftButton" and self.info and self.info.to[1] then
-    self:GetMap():SetMapID(self.info.to[1])
+  local info = self.info
+  if button ~= "LeftButton" or not info then return end
+  if (info.kind == "dungeon" or info.kind == "raid") then
+    if DungeonNav_Open and DungeonNav_Open(info.id) then return end
+  elseif info.to and info.to[1] then
+    self:GetMap():SetMapID(info.to[1])
   end
 end
 
@@ -102,77 +170,123 @@ function Provider:OnMapChanged()
   self:RefreshAllData()
 end
 
+local function myFactionOK(f)
+  -- Enum.FlightPathFaction: 0 중립, 1 호드, 2 얼라이언스
+  if not f or f == 0 then return true end
+  local mine = UnitFactionGroup("player")
+  return (f == 1 and mine == "Horde") or (f == 2 and mine == "Alliance")
+end
+
 function Provider:RefreshAllData()
   self:RemoveAllData()
   local map = self:GetMap()
   local id = map:GetMapID()
   if not id or not db then return end
-  if db.exits and ns.Exits[id] then
-    for _, e in ipairs(ns.Exits[id]) do
-      map:AcquirePin("MapKitPinTemplate", { kind = "exit", x = e[1], y = e[2], to = e[3] })
+  local function add(info) map:AcquirePin("MapKitPinTemplate", info) end
+
+  if db.spirits then
+    local s = ns.SpiritHealers[id]
+    if s then for i = 1, #s, 2 do add({ kind = "spirit", x = s[i], y = s[i + 1] }) end end
+  end
+  if db.flights and C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap then
+    local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, id)
+    for _, n in ipairs(ok and nodes or {}) do
+      local p = n.position
+      local x, y = p and p.x, p and p.y
+      if x and myFactionOK(n.faction) then
+        add({ kind = "flight", x = x * 100, y = y * 100, name = n.name, atlas = n.atlasName })
+      end
+    end
+  end
+  if db.dungeons then
+    for _, d in ipairs(ns.Dungeons[id] or {}) do
+      local name = not ns.HIDDEN_INSTANCES[d[3]] and instanceName(d[3])
+      if name then add({ kind = (d[4] == 1) and "raid" or "dungeon", x = d[1], y = d[2], id = d[3], name = name }) end
     end
   end
   if db.travel then
     for _, t in ipairs(ns.GameTransports[id] or {}) do
       local x, y, z, _, to = t[1], t[2], t[3], t[4], t[5]
-      if #to > 0 then
-        map:AcquirePin("MapKitPinTemplate", { kind = (math.abs(z) >= 50) and "zeppelin" or "boat", x = x, y = y, to = to })
-      end
+      if #to > 0 then add({ kind = (math.abs(z) >= 50) and "zeppelin" or "boat", x = x, y = y, to = to }) end
     end
     for _, t in ipairs(ns.ManualTransports) do
       local kind, a, b = t[1], t[2], t[3]
-      if a[1] == id then map:AcquirePin("MapKitPinTemplate", { kind = kind, x = a[2], y = a[3], to = { b[1] } }) end
-      if b[1] == id then map:AcquirePin("MapKitPinTemplate", { kind = kind, x = b[2], y = b[3], to = { a[1] } }) end
+      if a[1] == id then add({ kind = kind, x = a[2], y = a[3], to = { b[1] } }) end
+      if b[1] == id then add({ kind = kind, x = b[2], y = b[3], to = { a[1] } }) end
     end
   end
+  if db.exits and ns.Exits[id] then
+    for _, e in ipairs(ns.Exits[id]) do add({ kind = "exit", x = e[1], y = e[2], to = e[3] }) end
+  end
+  if ns.UpdateLevelText then ns.UpdateLevelText(id) end
 end
 
 function ns.RefreshPins()
   if WorldMapFrame and WorldMapFrame:IsShown() then Provider:RefreshAllData() end
 end
 
--- 큰 지도 왼쪽 위 체크 상자 ----------------------------------------------------------------
+-- 큰 지도 왼쪽 위: 지역 레벨 + [지도 도우미] 버튼 → 체크 상자 목록 ------------------------------
 
-local boxes = {}
-local BOXES = {
-  { "reveal", "안 가 본 곳 보이기" },
-  { "exits", "출구" },
-  { "travel", "배·비행선" },
-}
+local panel, levelFS, boxes = nil, nil, {}
 
-local function buildBoxes()
-  local holder = WorldMapFrame.ScrollContainer or WorldMapFrame
-  local f = CreateFrame("Frame", nil, WorldMapFrame)
-  f:SetPoint("TOPLEFT", holder, "TOPLEFT", 6, -6)
-  f:SetSize(130, #BOXES * 20 + 4)
-  f:SetFrameStrata("HIGH")
-  for i, b in ipairs(BOXES) do
-    local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    cb:SetSize(20, 20)
-    cb:SetPoint("TOPLEFT", 0, -(i - 1) * 20)
-    local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    t:SetPoint("LEFT", cb, "RIGHT", 1, 0)
-    t:SetText(b[2])
-    t:SetShadowOffset(1, -1)
-    cb:SetScript("OnClick", function(self) ns.Set(b[1], self:GetChecked() and true or false) end)
-    cb:SetScript("OnEnter", function(self)
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText(b[2])
-      GameTooltip:AddLine("지도 도우미 — /지도 도움말", 0.6, 0.6, 0.6)
-      GameTooltip:Show()
-    end)
-    cb:SetScript("OnLeave", GameTooltip_Hide)
-    boxes[b[1]] = cb
-  end
+function ns.UpdateLevelText(id)
+  if not levelFS then return end
+  local lv = db.levels and levelText(ns.ZoneLevels[id])
+  levelFS:SetText(lv and (ns.MapName(id) .. "  " .. lv) or "")
 end
 
 local function syncBoxes()
   for k, cb in pairs(boxes) do cb:SetChecked(db[k] and true or false) end
 end
 
--- 설정 -----------------------------------------------------------------------------------
+local function buildPanel()
+  local holder = WorldMapFrame.ScrollContainer or WorldMapFrame
+  local top = CreateFrame("Frame", nil, WorldMapFrame)
+  top:SetPoint("TOPLEFT", holder, "TOPLEFT", 6, -6)
+  top:SetSize(200, 22)
+  top:SetFrameStrata("HIGH")
 
-local LABEL = { reveal = "안 가 본 곳 보이기", tint = "안 가 본 곳 푸르게", exits = "출구 화살표", travel = "배·비행선 아이콘" }
+  local btn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
+  btn:SetSize(92, 20)
+  btn:SetPoint("TOPLEFT")
+  btn:SetText("지도 도우미")
+  levelFS = top:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  levelFS:SetPoint("LEFT", btn, "RIGHT", 8, 0)
+  levelFS:SetShadowOffset(1, -1)
+
+  panel = CreateFrame("Frame", nil, top, "BackdropTemplate")
+  panel:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -2)
+  panel:SetSize(170, #OPTIONS * 20 + 10)
+  if panel.SetBackdrop then
+    panel:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10, insets = { left = 2, right = 2, top = 2, bottom = 2 } })
+    panel:SetBackdropColor(0, 0, 0, 0.75)
+  end
+  panel:Hide()
+  for i, o in ipairs(OPTIONS) do
+    local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    cb:SetSize(20, 20)
+    cb:SetPoint("TOPLEFT", 4, -5 - (i - 1) * 20)
+    local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t:SetPoint("LEFT", cb, "RIGHT", 1, 0)
+    t:SetText(o[2])
+    cb:SetScript("OnClick", function(self) ns.Set(o[1], self:GetChecked() and true or false) end)
+    boxes[o[1]] = cb
+  end
+  btn:SetScript("OnClick", function()
+    panel:SetShown(not panel:IsShown())
+    db.panelOpen = panel:IsShown()
+  end)
+  btn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("지도 도우미")
+    GameTooltip:AddLine("눌러서 표시할 것 고르기. 명령어: /지도", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  btn:SetScript("OnLeave", GameTooltip_Hide)
+  panel:SetShown(db.panelOpen and true or false)
+end
+
+-- 설정 -----------------------------------------------------------------------------------
 
 function ns.Set(key, value)
   db[key] = value
@@ -189,26 +303,29 @@ function ns.Enabled(key) return db and db[key] end
 
 local function onoff(v) return v and (OK .. "켬|r") or (NG .. "끔|r") end
 
+local CMD = {
+  { "안개", "reveal" }, { "출구", "exits" }, { "탈것", "travel" }, { "던전", "dungeons" },
+  { "비행", "flights" }, { "치유사", "spirits" }, { "레벨", "levels" }, { "색", "tint" },
+}
+local ALIAS = { fog = "reveal", exit = "exits", travel = "travel", dungeon = "dungeons", flight = "flights", spirit = "spirits", level = "levels", tint = "tint" }
+
 local function help()
-  say("버전 " .. ns.VERSION .. " — 큰 지도(M)에 안 가 본 곳까지 다 보이고, 출구와 배·비행선 타는 곳을 표시합니다.")
-  print(ns.TAG .. "  " .. KEY .. "/지도 안개|r   안 가 본 곳 보이기  지금 " .. onoff(db.reveal))
-  print(ns.TAG .. "  " .. KEY .. "/지도 색|r     안 가 본 곳을 살짝 푸르게  지금 " .. onoff(db.tint))
-  print(ns.TAG .. "  " .. KEY .. "/지도 출구|r   지도 가장자리 출구 화살표  지금 " .. onoff(db.exits))
-  print(ns.TAG .. "  " .. KEY .. "/지도 탈것|r   배·비행선·지하철 아이콘  지금 " .. onoff(db.travel))
-  print(ns.TAG .. "  아이콘에 마우스를 올리면 어디로 가는지 나오고, 누르면 그 지역 지도로 넘어갑니다.")
-  print(ns.TAG .. "  큰 지도 왼쪽 위 체크 상자로도 켜고 끌 수 있습니다.")
-  print(ns.TAG .. "  " .. DIM .. "출구 위치는 대략입니다. 틀린 곳은 큰 지도 아래 '마우스 좌표'(편의 모음)를 알려 주세요.|r")
+  say("버전 " .. ns.VERSION .. " — 큰 지도(M)에 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구·비행 조련사를 표시합니다.")
+  for _, c in ipairs(CMD) do
+    print(ns.TAG .. ("  %s/지도 %s|r  %s  지금 %s"):format(KEY, c[1], LABEL[c[2]], onoff(db[c[2]])))
+  end
+  print(ns.TAG .. "  아이콘에 마우스를 올리면 설명, 누르면 그 지역 지도로 (던전은 던전 네비 지도).")
+  print(ns.TAG .. "  큰 지도 왼쪽 위 [지도 도우미] 버튼으로도 켜고 끌 수 있습니다.")
+  print(ns.TAG .. "  " .. DIM .. "출구·배 위치 일부는 대략입니다. 틀린 곳은 큰 지도 아래 '마우스 좌표'(편의 모음)를 알려 주세요.|r")
 end
 
 SLASH_MAPKIT1 = "/지도"
 SLASH_MAPKIT2 = "/mapkit"
 SlashCmdList.MAPKIT = function(msg)
   msg = strtrim(msg or ""):lower()
-  if msg == "안개" or msg == "fog" or msg == "reveal" then ns.Set("reveal", not db.reveal)
-  elseif msg == "색" or msg == "tint" then ns.Set("tint", not db.tint)
-  elseif msg == "출구" or msg == "exit" or msg == "exits" then ns.Set("exits", not db.exits)
-  elseif msg == "탈것" or msg == "travel" then ns.Set("travel", not db.travel)
-  else help() end
+  local key = ALIAS[msg]
+  for _, c in ipairs(CMD) do if c[1] == msg then key = c[2] end end
+  if key then ns.Set(key, not db[key]) else help() end
 end
 
 -- 시작 -----------------------------------------------------------------------------------
@@ -221,20 +338,19 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     if arg1 ~= ADDON then return end
     MapKitDB = MapKitDB or {}
     db = MapKitDB
-    for k, v in pairs(DEFAULTS) do if db[k] == nil then db[k] = v end end
+    for _, o in ipairs(OPTIONS) do if db[o[1]] == nil then db[o[1]] = o[3] end end
   elseif event == "PLAYER_LOGIN" then
-    if WorldMapFrame and WorldMapFrame.AddDataProvider then
-      WorldMapFrame:AddDataProvider(Provider)
-      buildBoxes()
-      WorldMapFrame:HookScript("OnShow", syncBoxes)
-      if ns.HookReveal then ns.HookReveal() end
-    else
+    if not (WorldMapFrame and WorldMapFrame.AddDataProvider) then
       say(NG .. "큰 지도를 찾지 못했습니다. 이 클라이언트에서는 동작하지 않습니다.|r")
       return
     end
+    WorldMapFrame:AddDataProvider(Provider)
+    buildPanel()
+    WorldMapFrame:HookScript("OnShow", syncBoxes)
+    if ns.HookReveal then ns.HookReveal() end
     if not db.welcomed then
       db.welcomed = true
-      say("설치 감사합니다! 큰 지도(M)를 열면 안 가 본 곳까지 다 보이고, 출구·배·비행선이 표시됩니다. 사용법: " .. KEY .. "/지도|r")
+      say("설치 감사합니다! 큰 지도(M)를 열면 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구가 표시됩니다. 사용법: " .. KEY .. "/지도|r")
     else
       say(("버전 %s 로드됨. 사용법: %s/지도|r"):format(ns.VERSION, KEY))
     end

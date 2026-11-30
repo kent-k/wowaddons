@@ -368,6 +368,11 @@ local function currentInstance()
   if (instType == "party" or instType == "raid") and ns.Dungeons[iid] then return iid end
 end
 
+-- 다른 애드온(지도 도우미)에서 던전 지도 열기. 인스턴스 mapID, 지도가 있으면 true
+function DungeonNav_Open(id)
+  return open(id)
+end
+
 function DungeonNav_Toggle()
   if f:IsShown() then f:Hide() return end
   local iid = currentInstance()
