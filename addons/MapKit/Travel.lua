@@ -72,18 +72,52 @@ ns.ManualTransports = {
   { "tram", { STORMWIND, 69.4, 30.5 }, { IRONFORGE, 76.6, 51.2 } },    -- 깊은굴 지하철
 }
 
--- 지역 레벨 (클래식): [지역] = { 최소, 최대 }
+-- 지역 레벨: [지역] = { 최소, 최대 }. 출처: Bracket (cody-dot-js, MIT,
+-- https://github.com/cody-dot-js/wow-forever-bracket-addon) Data.lua — 포에버 클라이언트 1.60.1.71139 에서 뽑은 값
 ns.ZoneLevels = {
-  [ELWYNN] = { 1, 10 }, [DUNMOROGH] = { 1, 10 }, [TIRISFAL] = { 1, 10 }, [DUROTAR] = { 1, 10 }, [MULGORE] = { 1, 10 }, [TELDRASSIL] = { 1, 10 },
-  [WESTFALL] = { 10, 20 }, [LOCH] = { 10, 20 }, [SILVERPINE] = { 10, 20 }, [DARKSHORE] = { 10, 20 }, [BARRENS] = { 10, 25 },
-  [REDRIDGE] = { 15, 25 }, [STONETALON] = { 15, 27 }, [DUSKWOOD] = { 18, 30 }, [ASHENVALE] = { 18, 30 },
-  [WETLANDS] = { 20, 30 }, [HILLSBRAD] = { 20, 30 }, [NEEDLES] = { 25, 35 },
-  [ALTERAC] = { 30, 40 }, [ARATHI] = { 30, 40 }, [DESOLACE] = { 30, 40 }, [STV] = { 30, 45 },
-  [BADLANDS] = { 35, 45 }, [SWAMP] = { 35, 45 }, [DUSTWALLOW] = { 35, 45 },
-  [HINTERLANDS] = { 40, 50 }, [FERALAS] = { 40, 50 }, [TANARIS] = { 40, 50 }, [SEARING] = { 43, 50 },
-  [BLASTED] = { 45, 55 }, [AZSHARA] = { 45, 55 }, [FELWOOD] = { 48, 55 }, [UNGORO] = { 48, 55 },
-  [BURNING] = { 50, 58 }, [WPL] = { 51, 58 }, [EPL] = { 53, 60 },
-  [DEADWIND] = { 55, 60 }, [SILITHUS] = { 55, 60 }, [WINTERSPRING] = { 55, 60 },
+  [1411] = { 5, 10 }, -- Durotar
+  [1412] = { 5, 10 }, -- Mulgore
+  [1413] = { 10, 25 }, -- The Barrens
+  [1416] = { 27, 39 }, -- Alterac Mountains
+  [1417] = { 30, 40 }, -- Arathi Highlands
+  [1418] = { 36, 45 }, -- Badlands
+  [1419] = { 46, 55 }, -- Blasted Lands
+  [1420] = { 5, 12 }, -- Tirisfal Glades
+  [1421] = { 10, 20 }, -- Silverpine Forest
+  [1422] = { 46, 57 }, -- Western Plaguelands
+  [1423] = { 54, 59 }, -- Eastern Plaguelands
+  [1424] = { 20, 31 }, -- Hillsbrad Foothills
+  [1425] = { 41, 49 }, -- The Hinterlands
+  [1426] = { 4, 12 }, -- Dun Morogh
+  [1427] = { 43, 48 }, -- Searing Gorge
+  [1428] = { 50, 59 }, -- Burning Steppes
+  [1429] = { 5, 10 }, -- Elwynn Forest
+  [1430] = { 50, 60 }, -- Deadwind Pass
+  [1431] = { 19, 30 }, -- Duskwood
+  [1432] = { 10, 18 }, -- Loch Modan
+  [1433] = { 15, 25 }, -- Redridge Mountains
+  [1434] = { 30, 44 }, -- Stranglethorn Vale
+  [1435] = { 36, 43 }, -- Swamp of Sorrows
+  [1436] = { 9, 18 }, -- Westfall
+  [1437] = { 20, 30 }, -- Wetlands
+  [1438] = { 5, 11 }, -- Teldrassil
+  [1439] = { 11, 19 }, -- Darkshore
+  [1440] = { 19, 30 }, -- Ashenvale
+  [1441] = { 24, 30 }, -- Thousand Needles
+  [1442] = { 15, 25 }, -- Stonetalon Mountains
+  [1443] = { 30, 39 }, -- Desolace
+  [1444] = { 41, 49 }, -- Feralas
+  [1445] = { 36, 43 }, -- Dustwallow Marsh
+  [1446] = { 40, 50 }, -- Tanaris
+  [1447] = { 42, 55 }, -- Azshara
+  [1448] = { 47, 54 }, -- Felwood
+  [1449] = { 48, 55 }, -- Un'Goro Crater
+  [1450] = { 15, 15 }, -- Moonglade
+  [1451] = { 55, 59 }, -- Silithus
+  [1452] = { 55, 60 }, -- Winterspring
+  [2482] = { 55, 60 }, -- Mount Hyjal
+  [2521] = { 3, 12 }, -- Zephras Isle
+  [2548] = { 36, 44 }, -- Riverglades
 }
 
 -- 던전 레벨 (클래식): [인스턴스 mapID] = { 최소, 최대 }
@@ -96,15 +130,15 @@ ns.DungeonLevels = {
 }
 ns.HIDDEN_INSTANCES = { [44] = true }   -- 옛 붉은십자군 수도원 (189 와 같은 자리, 안 씀)
 
--- 낚시: 물고기가 도망가지 않으려면 필요한 숙련도 (대략, 클래식 낚시 안내 기준. 게임 데이터에 없다)
-ns.FishingLevels = {
-  [ELWYNN] = 1, [DUNMOROGH] = 1, [TIRISFAL] = 1, [DUROTAR] = 1, [MULGORE] = 1, [TELDRASSIL] = 1,
-  [STORMWIND] = 1, [IRONFORGE] = 1, [ORGRIMMAR] = 1, [THUNDERBLUFF] = 1, [UNDERCITY] = 1, [1457] = 1,
-  [WESTFALL] = 55, [LOCH] = 55, [SILVERPINE] = 55, [DARKSHORE] = 55, [BARRENS] = 55,
-  [REDRIDGE] = 55, [STONETALON] = 55, [DUSKWOOD] = 55, [ASHENVALE] = 55, [WETLANDS] = 55, [HILLSBRAD] = 55,
-  [ALTERAC] = 130, [ARATHI] = 130, [DESOLACE] = 130, [STV] = 130, [SWAMP] = 130, [DUSTWALLOW] = 130, [NEEDLES] = 130,
-  [BADLANDS] = 130,
-  [HINTERLANDS] = 205, [FERALAS] = 205, [TANARIS] = 205, [AZSHARA] = 205, [FELWOOD] = 205, [UNGORO] = 205,
-  [BLASTED] = 205, [BURNING] = 205, [WPL] = 205, [EPL] = 205, [DEADWIND] = 205, [SILITHUS] = 205,
-  [WINTERSPRING] = 205, [MOONGLADE] = 205,
-}
+-- 낚시: 물고기를 하나도 놓치지 않는 숙련도 = 서버의 지역 기준 레벨 + 95 (클래식 값).
+-- 출처: MeioMap (MeioNeiz, MIT, https://github.com/MeioNeiz/MeioMap) Zones.lua. 낚을 물이 없는 지역은 없음.
+ns.FishingLevels = {}
+local function fish(skill, ...)
+  for i = 1, select("#", ...) do ns.FishingLevels[select(i, ...)] = skill end
+end
+fish(25, DUROTAR, MULGORE, TIRISFAL, DUNMOROGH, ELWYNN, TELDRASSIL, STORMWIND, ORGRIMMAR, IRONFORGE, THUNDERBLUFF, 1457, UNDERCITY)
+fish(75, DARKSHORE, BARRENS, SILVERPINE, LOCH, WESTFALL)
+fish(150, ASHENVALE, STONETALON, DUSKWOOD, REDRIDGE, WETLANDS, HILLSBRAD)
+fish(225, DESOLACE, NEEDLES, DUSTWALLOW, ALTERAC, ARATHI, STV, SWAMP)
+fish(300, AZSHARA, FERALAS, TANARIS, UNGORO, FELWOOD, MOONGLADE, HINTERLANDS, WPL)
+fish(425, WINTERSPRING, SILITHUS, EPL, DEADWIND)
