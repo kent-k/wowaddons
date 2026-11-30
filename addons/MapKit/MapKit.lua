@@ -278,7 +278,8 @@ local function collect(id)
   if db.travel then
     for _, t in ipairs(ns.GameTransports[id] or {}) do
       local x, y, z, _, to = t[1], t[2], t[3], t[4], t[5]
-      if #to > 0 then add({ kind = (math.abs(z) >= 50) and "zeppelin" or "boat", x = x, y = y, to = to }) end
+      -- 배는 물 높이(0), 비행선은 탑 위
+      if #to > 0 then add({ kind = (z >= 20) and "zeppelin" or "boat", x = x, y = y, to = to }) end
     end
     for _, t in ipairs(ns.ManualTransports) do
       local kind, a, b = t[1], t[2], t[3]

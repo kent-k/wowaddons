@@ -128,9 +128,7 @@ def transports(c, assign, ov):
         by_path[v[2]].append(v)
     out = collections.defaultdict(list)
     for pid, ns in sorted(by_path.items()):
-        p = paths.get(pid)
-        if not p or p[1] or p[2]:          # 비행 경로(출발/도착 비행 지점이 있음)는 뺀다
-            continue
+        # 비행 경로에는 정지 지점(flags 2)이 없다. 탈것 항로만 정지 지점이 있다 (TaxiPath 의 출발/도착 값은 상관없음)
         ns.sort(key=lambda v: v[3])
         stops = []
         for v in ns:
