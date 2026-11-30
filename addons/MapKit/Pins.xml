@@ -1,0 +1,22 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <!-- 지도 도우미 아이콘 (출구 화살표, 배·비행선). 동작은 MapKit.lua 의 MapKitPinMixin -->
+  <Button name="MapKitPinTemplate" mixin="MapKitPinMixin" virtual="true">
+    <Size x="20" y="20"/>
+    <Layers>
+      <Layer level="ARTWORK">
+        <Texture parentKey="Icon" setAllPoints="true"/>
+      </Layer>
+      <Layer level="OVERLAY">
+        <FontString parentKey="Label" inherits="GameFontNormalSmall">
+          <Shadow><Offset x="1" y="-1"/><Color r="0" g="0" b="0"/></Shadow>
+        </FontString>
+      </Layer>
+    </Layers>
+    <Scripts>
+      <OnLoad method="OnLoad"/>
+      <OnEnter method="OnMouseEnter"/>
+      <OnLeave method="OnMouseLeave"/>
+      <OnClick method="OnClick"/>
+    </Scripts>
+  </Button>
+</Ui>

@@ -3,8 +3,22 @@ import os, struct, zlib, glob, pickle
 
 WOW = r"C:\Program Files (x86)\World of Warcraft"
 DATA = os.path.join(WOW, "Data")
-BUILD_KEY = "5ada954223f7c409ea172361f5c9e565"  # wowf 1.60.1.70862
-CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")
+PRODUCT = "wowf"
+
+
+def detect_build_key(product=PRODUCT):
+    """.build.info 에서 지금 깔린 포에버(wowf) 빌드의 Build Key 를 읽는다 (패치마다 바뀜)."""
+    with open(os.path.join(WOW, ".build.info"), encoding="utf-8") as f:
+        head = [h.split("!")[0] for h in f.readline().strip().split("|")]
+        for line in f:
+            row = dict(zip(head, line.strip().split("|")))
+            if row.get("Product") == product and row.get("Active") == "1":
+                return row["Build Key"], row.get("Version", "")
+    raise SystemExit(".build.info 에 %s 빌드가 없습니다" % product)
+
+
+BUILD_KEY, BUILD_VERSION = detect_build_key()
+CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", BUILD_KEY)
 
 
 def cfg_path(h):
