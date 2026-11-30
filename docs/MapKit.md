@@ -9,7 +9,7 @@
 | 던전·공격대 입구 | 같은 제공자. 누르면 `DungeonNav_Open(id)` (던전 네비) | `ns.Dungeons` ← Map.db2 Corpse(유령 부활 지점 = 입구 앞) + 지역 판정. 이름은 `GetRealZoneText(mapID)`, 레벨은 `Travel.lua` |
 | 비행 조련사 | `C_TaxiMap.GetTaxiNodesForMap(uiMapID)` (게임에서 바로), 내 진영 + 중립만 | 없음 |
 | 영혼의 치유사 | 같은 제공자 (기본 꺼짐) | `ns.SpiritHealers` ← QuestieDB(Forever) NPC 6491 (GPLv3) |
-| 경매장·은행·직업 훈련사·전문기술 훈련사 | 같은 아이콘 층. 직업 훈련사는 내 직업만(클래식은 직업 훈련사가 특성 초기화도 함, 한국어 직함 '상급 ○○'), 진영 맞는 것만. 경매인·은행원은 2.5% 안이면 하나로 | `ns.Npcs` ← QuestieDB(Forever) NPC: npcFlags(경매 4096, 은행 256) + 직함(subName), 한글 이름은 l10n koKR (`tools/casc/npc_poi.py`) |
+| 경매장·은행·여관 주인·수리 상인·직업 훈련사·전문기술 훈련사 | 같은 아이콘 층. 직업 훈련사는 내 직업만(클래식은 직업 훈련사가 특성 초기화도 함, 한국어 직함 '상급 ○○'), 진영 맞는 것만. 경매인·은행원·수리 상인은 2.5% 안이면 하나로 | `ns.Npcs` ← QuestieDB(Forever) NPC: npcFlags(경매 4096, 은행 256, 여관 128 + 직함 Innkeeper, 수리 16384) + 직함(subName), 한글 이름은 l10n koKR (`tools/casc/npc_poi.py`) |
 | 낚시 숙련도 | 지역 레벨 옆 | `Travel.lua` `ns.FishingLevels` — 게임 데이터에 없음, 클래식 안내 기준 대략값(1/55/130/205) |
 | 지역 레벨 | 지도 왼쪽 위 [지도 도우미] 버튼 옆 글자, 출구 툴팁 | `Travel.lua` `ns.ZoneLevels` (클래식 레벨대) |
 | 지도 옮기기·크기 | `Frame.lua`: 제목 줄 끌기 = StartMoving, 오른쪽 아래 모서리 = SetScale (스크롤 영역 크기는 그대로). 블리자드 패널 관리자가 열 때마다 제자리에 붙이므로 `hooksecurefunc(WorldMapFrame, "SetPoint")` 뒤에 우리 위치를 다시 건다. 작은 지도/전체 지도 따로 저장. 전체 지도 검은 바탕(BlackoutFrame) 숨김 | SimpleMap(MIT) 방식 참고 |

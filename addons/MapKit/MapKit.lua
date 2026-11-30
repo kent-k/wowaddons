@@ -18,6 +18,8 @@ local OPTIONS = {
   { "flights", "비행 조련사", true },
   { "spirits", "영혼의 치유사", false },
   { "auction", "경매장·은행", true },
+  { "inn", "여관 주인", true },
+  { "repair", "수리 상인", true },
   { "trainers", "내 직업 훈련사 (특성 초기화)", true },
   { "profs", "전문기술 훈련사", false },
   { "fishing", "낚시 숙련도", true },
@@ -44,6 +46,8 @@ local ICON = {
   bank = { nil, 136453 },      -- tracking/banker
   class = { nil, 136455 },     -- tracking/class
   prof = { nil, 136463 },      -- tracking/profession
+  inn = { nil, 136458 },       -- tracking/innkeeper
+  repair = { nil, 136465 },    -- tracking/repair
 }
 local KIND_TEXT = { boat = "배", zeppelin = "비행선", tram = "지하철" }
 
@@ -122,6 +126,14 @@ local function pinEnter(self)
   elseif k == "bank" then
     GameTooltip:SetText("은행", 1, 0.82, 0)
     GameTooltip:AddLine(info.name, 1, 1, 1)
+  elseif k == "inn" then
+    GameTooltip:SetText("여관", 1, 0.82, 0)
+    GameTooltip:AddLine(info.name, 1, 1, 1)
+    GameTooltip:AddLine("귀환석 위치 정하기, 휴식", 0.8, 0.8, 0.8)
+  elseif k == "repair" then
+    GameTooltip:SetText("수리", 1, 0.82, 0)
+    GameTooltip:AddLine(info.name, 1, 1, 1)
+    if info.sub then GameTooltip:AddLine(info.sub, 0.4, 1, 0.4) end
   elseif k == "class" or k == "prof" then
     GameTooltip:SetText(info.name, 1, 1, 1)
     if info.sub then GameTooltip:AddLine(info.sub, 0.4, 1, 0.4) end
@@ -180,7 +192,8 @@ local function style(b, info)
   elseif info.kind == "spirit" then
     b:SetSize(14, 14)
     b.Icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  elseif info.kind == "flight" or info.kind == "auction" or info.kind == "bank" or info.kind == "class" or info.kind == "prof" then
+  elseif info.kind == "flight" or info.kind == "auction" or info.kind == "bank" or info.kind == "class" or info.kind == "prof"
+    or info.kind == "inn" or info.kind == "repair" then
     b:SetSize(16, 16)
   else
     b:SetSize(20, 20)
@@ -233,7 +246,7 @@ local function collect(id)
     end
   end
   local npcs = ns.Npcs and ns.Npcs[id]
-  if npcs and (db.auction or db.trainers or db.profs) then
+  if npcs and (db.auction or db.trainers or db.profs or db.inn or db.repair) then
     local _, myClass = UnitClass("player")
     local myFac = (UnitFactionGroup("player") == "Horde") and "H" or "A"
     for _, n in ipairs(npcs) do
@@ -241,7 +254,9 @@ local function collect(id)
       if fac and fac:find(myFac, 1, true) then
         if ((kind == "auction" or kind == "bank") and db.auction)
           or (kind == "class" and db.trainers and cls == myClass)
-          or (kind == "prof" and db.profs) then
+          or (kind == "prof" and db.profs)
+          or (kind == "inn" and db.inn)
+          or (kind == "repair" and db.repair) then
           add({ kind = kind, x = x, y = y, name = name, sub = sub, grade = grade })
         end
       end
@@ -395,11 +410,11 @@ local function onoff(v) return v and (OK .. "켬|r") or (NG .. "끔|r") end
 local CMD = {
   { "안개", "reveal" }, { "출구", "exits" }, { "탈것", "travel" }, { "던전", "dungeons" },
   { "비행", "flights" }, { "치유사", "spirits" }, { "레벨", "levels" }, { "색", "tint" },
-  { "경매장", "auction" }, { "훈련사", "trainers" }, { "전문기술", "profs" }, { "낚시", "fishing" },
+  { "경매장", "auction" }, { "여관", "inn" }, { "수리", "repair" }, { "훈련사", "trainers" }, { "전문기술", "profs" }, { "낚시", "fishing" },
   { "이동", "unlock" }, { "바탕", "noblack" },
 }
 local ALIAS = { fog = "reveal", exit = "exits", travel = "travel", dungeon = "dungeons", flight = "flights",
-  spirit = "spirits", level = "levels", auction = "auction", trainer = "trainers", prof = "profs", fishing = "fishing", tint = "tint", move = "unlock", black = "noblack" }
+  spirit = "spirits", level = "levels", auction = "auction", inn = "inn", repair = "repair", trainer = "trainers", prof = "profs", fishing = "fishing", tint = "tint", move = "unlock", black = "noblack" }
 
 local function help()
   say("버전 " .. ns.VERSION .. " — 큰 지도(M)에 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구·비행 조련사를 표시합니다.")
