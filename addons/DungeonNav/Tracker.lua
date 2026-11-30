@@ -12,6 +12,7 @@ local function safe(v)
 end
 
 local KILL_KEEP = 2 * 60 * 60   -- 같은 인던에 이 시간 안에 다시 들어오면 잡은 우두머리 체크를 그대로 둔다
+local TWO_DOORS = { [329] = true, [349] = true }   -- 스트라솔름(정문/뒷문), 마라우돈(보라/주황)
 
 local state = {
   iid = nil,          -- 지금 인던 (instanceMapID)
@@ -155,6 +156,13 @@ local function getMarker(i)
   m.check:SetSize(14, 14)
   m.check:SetPoint("TOPRIGHT", m, "TOPRIGHT", 4, 4)
   m.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+  -- 다음에 잡을 우두머리: 빛나는 테두리
+  m.ring = m:CreateTexture(nil, "BACKGROUND")
+  m.ring:SetPoint("CENTER")
+  m.ring:SetSize(40, 40)
+  m.ring:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+  m.ring:SetBlendMode("ADD")
+  m.ring:SetVertexColor(0.3, 1, 0.3)
   m:SetScript("OnEnter", markerEnter)
   m:SetScript("OnLeave", GameTooltip_Hide)
   -- 클릭은 지도로 넘긴다 (별 표시·끌기가 그대로 되게)
@@ -163,11 +171,22 @@ local function getMarker(i)
   return m
 end
 
+-- 다음에 잡을 우두머리: 이 날개에서 동선 순서상 아직 안 잡은 첫 우두머리 (선택 보스는 건너뛴다)
+local function nextBoss(iid, wing)
+  local g = guide(iid)
+  if not g then return nil end
+  for _, b in ipairs(g.bosses) do
+    if (b[1] == wing or #g.wings == 1) and not b[7] and not isKilled(iid, b) then return b end
+  end
+end
+ns.NextBoss = nextBoss
+
 local function drawMarkers(iid, floor)
   hideAll(markers)
   local g = guide(iid)
   if not g or not ns.DB().showBosses then return end
   local wing = wingOfFloor(g, floor)
+  local nb = state.iid == iid and nextBoss(iid, wing)
   local order, n = 0, 0
   for _, b in ipairs(g.bosses) do
     if b[1] == wing or #g.wings == 1 then
@@ -185,6 +204,7 @@ local function drawMarkers(iid, floor)
         m.icon:SetAlpha(killed and 0.5 or (b[7] and 0.7 or 1))
         m:SetSize(b[7] and 16 or 20, b[7] and 16 or 20)
         m.check:SetShown(killed)
+        m.ring:SetShown(b == nb)
         m:Show()
       end
     end
@@ -397,18 +417,28 @@ function ns.OnView()
   drawRoute(iid, floor)
   drawMarkers(iid, floor)
   drawDot(iid, floor)
+  if ns.DrawParty then ns.DrawParty(iid, floor) end
 end
 
 -- 아래 띠 글자 (좌표 대신)
 function ns.StatusText()
+  local s
   if state.room then
-    return "|cff66ddff지금: " .. state.room[1] .. "|r"
-  elseif state.roomName and state.roomName ~= "" then
-    return "|cffaaaaaa지금: " .. state.roomName .. " (지도에 없는 곳)|r"
+    s = "|cff66ddff지금: " .. state.room[1] .. "|r"
+  elseif state.roomName and state.roomName ~= "" and not (ns.Dungeons[state.iid] and state.roomName == ns.Dungeons[state.iid].name) then
+    s = "|cffaaaaaa지금: " .. state.roomName .. " (지도에 없는 곳)|r"
   elseif state.dot then
-    return "|cffaaaaaa대략 위치 (" .. (state.dot.how or "") .. ")|r"
+    s = "|cffaaaaaa대략 위치 (" .. (state.dot.how or "") .. ")|r"
+  else
+    s = "|cffaaaaaa인던 안 좌표는 막혀 있음 · 방 이름·보스로 추정|r"
   end
-  return "|cffaaaaaa인던 안 좌표는 막혀 있음 · 방 이름·보스로 추정|r"
+  local iid, floor = ns.View()
+  local g = iid and iid == state.iid and guide(iid)
+  if g then
+    local nb = nextBoss(iid, (wingOfFloor(g, floor)))
+    if nb then s = s .. "   |cff66ff66다음: " .. nb[5] .. "|r" end
+  end
+  return s
 end
 
 -- 왼쪽 패널의 우두머리 목록
@@ -484,7 +514,9 @@ local function entered(iid, isReload)
   local k = ns.DB().kills and ns.DB().kills[iid]
   if k and not isReload and time() - (k.t or 0) > KILL_KEEP then ns.DB().kills[iid] = nil end
   local g = guide(iid)
-  if g and not isReload and #g.entrances == 1 then   -- 입구가 하나면 들어오자마자 입구에 점
+  -- 입구가 하나면 들어오자마자 입구에 점. 입구가 둘인 던전(마라우돈·스트라솔름)은 어느 문인지 몰라서
+  -- 방 이름이나 우두머리가 알려 줄 때까지 찍지 않는다
+  if g and not isReload and #g.entrances == 1 and not TWO_DOORS[iid] then
     local e = g.entrances[1]
     setDot(e[2], e[3], e[4], "입구")
   end
@@ -533,5 +565,214 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
       end
     end
     refresh()
+  end
+end)
+
+-- 우두머리가 보이면 그 근처 -------------------------------------------------------------
+-- 이름표(가까이 오면 뜬다)·대상·마우스오버로 우두머리 이름이 보이면 점을 그 우두머리 자리로 옮긴다.
+-- 방 이름이 없는 던전(그림자송곳니 성채·줄파락 등)에서 위치를 알 수 있는 거의 유일한 신호다.
+
+local lastSeen
+local function sawUnit(unit)
+  if not state.iid then return end
+  local ok, name = pcall(UnitName, unit)
+  name = ok and safe(name)
+  if type(name) ~= "string" or name == "" then return end
+  local g = guide(state.iid)
+  if not g then return end
+  for _, b in ipairs(g.bosses) do
+    if b[5] == name and b[2] then
+      if lastSeen == b and state.dot and state.dot.fresh then return end
+      lastSeen = b
+      setDot(b[2], b[3], b[4], "우두머리 근처")
+      refresh()
+      return
+    end
+  end
+end
+
+-- 파티원 위치 -------------------------------------------------------------------------------
+-- Forever Dungeon Routes 와 같은 파티 메시지(접두어 FDRGroup)를 주고받는다. 그래서 그 애드온을 쓰는 파티원도 보이고,
+-- 그쪽에서도 내가 보인다.  "P\t<날개 key>\t<방 영어 이름>" = 나는 여기,  "W" = 다들 어디야?
+-- (보스 전투 중에는 게임이 메시지를 붙잡아 두었다가 전투가 끝나면 보낸다.)
+
+local PREFIX = "FDRGroup"
+local members = {}            -- [이름] = { key, room(영어), t }
+local lastState, lastStateT, stateTimer, lastAsk = nil, 0, false, 0
+if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+  pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
+end
+
+local function channel()
+  if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+  if IsInRaid and IsInRaid() then return "RAID" end
+  if IsInGroup and IsInGroup() then return "PARTY" end
+end
+
+local function send(text)
+  local ch = channel()
+  if ch and C_ChatInfo and C_ChatInfo.SendAddonMessage then pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, ch) end
+end
+
+local function myWingKey()
+  local g = guide(state.iid)
+  if not g then return nil end
+  if state.room then
+    local fl = roomPlace(state.room)
+    local k = fl and wingOfFloor(g, fl)
+    if k then return k end
+  end
+  local iid, floor = ns.View()
+  if iid == state.iid then
+    local k = wingOfFloor(g, floor)
+    if k then return k end
+  end
+  return g.wings[1] and g.wings[1][1]
+end
+
+local function sendState(force)
+  if not channel() then lastState = nil return end
+  local key = state.iid and myWingKey() or ""
+  local msg = "P\t" .. (key or "") .. "\t" .. ((state.room and state.room[2]) or "")
+  if not force and msg == lastState then return end
+  local wait = 2 - (time() - lastStateT)
+  if not force and wait > 0 then
+    if not stateTimer then
+      stateTimer = true
+      C_Timer.After(wait, function() stateTimer = false; sendState() end)
+    end
+    return
+  end
+  lastState, lastStateT = msg, time()
+  send(msg)
+end
+
+local function ask()
+  if time() - lastAsk < 10 or not channel() then return end
+  lastAsk = time()
+  send("W")
+end
+
+local function short(name) return (name or ""):match("^[^%-]+") or name end
+
+-- 이 날개 key 가 지금 보는 던전 것인가
+local function keyInDungeon(g, key)
+  for _, w in ipairs(g.wings) do if w[1] == key then return true end end
+end
+
+local partyGlows, partyLabels = {}, {}
+local function partyLabel(i)
+  local fs = partyLabels[i]
+  if not fs then
+    fs = layer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    fs:SetTextColor(1, 0.6, 0.2)
+    fs:SetShadowOffset(1, -1)
+    partyLabels[i] = fs
+  end
+  return fs
+end
+
+function ns.DrawParty(iid, floor)
+  for _, l in pairs(partyGlows) do l:Hide() end
+  for _, l in pairs(partyLabels) do l:Hide() end
+  local g = guide(iid)
+  if not g or ns.DB().showParty == false then return end
+  local byRoom = {}
+  local now = time()
+  for name, m in pairs(members) do
+    if now - m.t < 600 and m.room ~= "" and keyInDungeon(g, m.key) then
+      local room = findRoom(g, m.room)
+      if room then
+        byRoom[room] = byRoom[room] or {}
+        table.insert(byRoom[room], name)
+      end
+    end
+  end
+  local w = canvas:GetWidth()
+  local scale = w / ns.MAP_W
+  local ng, nl = 0, 0
+  for room, names in pairs(byRoom) do
+    local shown = false
+    for _, b in ipairs(room[3]) do
+      if b[1] == floor then
+        ng = ng + 1
+        local line = partyGlows[ng]
+        if not line then
+          line = canvas:CreateLine(nil, "ARTWORK", nil, 7)
+          line:SetTexture("Interface\\Buttons\\WHITE8X8")
+          line:SetVertexColor(1, 0.55, 0.1)
+          partyGlows[ng] = line
+        end
+        local cx, cy = px(b[2], b[3])
+        local half = b[4] * scale / 2
+        local dx, dy = math.cos(b[6]) * half, math.sin(b[6]) * half
+        line:SetStartPoint("TOPLEFT", canvas, cx - dx, -(cy - dy))
+        line:SetEndPoint("TOPLEFT", canvas, cx + dx, -(cy + dy))
+        line:SetThickness(math.max(2, b[5] * scale))
+        line:SetAlpha(0.22)
+        line:Show()
+        shown = true
+      end
+    end
+    local fl, x, y = roomPlace(room)
+    if shown and fl == floor then
+      nl = nl + 1
+      local fs = partyLabel(nl)
+      local lx, ly = px(x, y)
+      fs:ClearAllPoints()
+      fs:SetPoint("TOP", canvas, "TOPLEFT", lx, -ly - 10)
+      table.sort(names)
+      fs:SetText(table.concat(names, ", "))
+      fs:Show()
+    end
+  end
+end
+
+local pev = CreateFrame("Frame")
+pev:RegisterEvent("CHAT_MSG_ADDON")
+pev:RegisterEvent("GROUP_ROSTER_UPDATE")
+pev:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+pev:RegisterEvent("PLAYER_TARGET_CHANGED")
+pev:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+pev:RegisterEvent("ZONE_CHANGED")
+pev:RegisterEvent("ZONE_CHANGED_INDOORS")
+pev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+pev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
+  if not ns.DB() then return end
+  if event == "NAME_PLATE_UNIT_ADDED" then
+    sawUnit(a1)
+  elseif event == "PLAYER_TARGET_CHANGED" then
+    sawUnit("target")
+  elseif event == "UPDATE_MOUSEOVER_UNIT" then
+    sawUnit("mouseover")
+  elseif event == "CHAT_MSG_ADDON" then
+    if a1 ~= PREFIX or type(a2) ~= "string" or type(a4) ~= "string" then return end
+    local name = short(a4)
+    if name == UnitName("player") then return end
+    local cmd, key, room = strsplit("\t", a2)
+    if cmd == "P" then
+      if key and key ~= "" then
+        members[name] = { key = key, room = room or "", t = time() }
+      else
+        members[name] = nil
+      end
+      ns.OnView()
+    elseif cmd == "W" then
+      sendState(true)
+    end
+  elseif event == "GROUP_ROSTER_UPDATE" then
+    if not channel() then wipe(members) end
+    for name in pairs(members) do
+      if not (UnitInParty(name) or UnitInRaid(name)) then members[name] = nil end
+    end
+    ask()
+    sendState()
+    ns.OnView()
+  else
+    -- 방이 바뀌었다 (Tracker 의 위 처리 다음 프레임에): 파티에 알린다
+    C_Timer.After(0.2, function()
+      sendState()
+      if event == "ZONE_CHANGED_NEW_AREA" and state.iid then ask() end
+    end)
   end
 end)

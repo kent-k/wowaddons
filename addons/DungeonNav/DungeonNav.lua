@@ -10,7 +10,7 @@ local OK, NG, DIM, KEY = "|cff44ff44", "|cffff5555", "|cffaaaaaa", "|cffffff00"
 local MAP_W, MAP_H = 1002, 668      -- 지도 그림 중 실제로 보이는 영역 (타일 4x3 = 1024x768 중)
 local MIN_W, MAX_W = 300, 1400
 local DEFAULTS = { width = 640, alpha = 1, autoOpen = true, lastFloor = {}, pins = {}, welcomed = false, questPanel = true,
-  showRoom = true, showBosses = true, showRoute = true, followFloor = true, kills = {} }
+  showRoom = true, showBosses = true, showRoute = true, showParty = true, followFloor = true, kills = {} }
 
 local db                             -- DungeonNavDB
 local current, floorIdx              -- 지금 보여 주는 던전 ID / 층 번호
@@ -610,10 +610,12 @@ local function showHelp()
     "  " .. KEY .. "/던전 초기화|r     창 위치/크기/투명도 되돌리기",
     "  " .. KEY .. "/던전 보스초기화|r 우두머리 체크 지우기",
     "  " .. KEY .. "/던전 동선|r · " .. KEY .. "/던전 보스|r · " .. KEY .. "/던전 방|r · " .. KEY .. "/던전 따라가기|r  추천 동선 / 우두머리 / 지금 방 / 내 위치 층 따라가기 켜고 끄기",
+    "  " .. KEY .. "/던전 파티|r       파티원 위치(그 사람도 던전 네비나 Forever Dungeon Routes 를 쓸 때) 켜고 끄기",
     "  " .. KEY .. "/던전 도움말|r     이 안내",
     "|cffffd100[퀘스트] 버튼:|r 인던 안에서 그 던전의 퀘스트와 목표 진행도를 지도 왼쪽에 보여 줍니다.",
     "|cffffd100지도 위에서:|r 클릭 = 내 위치에 별 표시, 우클릭 = 지우기, 휠 = 층 바꾸기, Ctrl+휠 = 크기, Alt+휠 = 투명도, 끌기 = 이동",
-    "|cffffd100내 위치:|r 블리자드가 인던 안 좌표를 막아서, 게임이 알려 주는 방 이름·보스 전투·입구로 대략 위치(금색 점)를 찍고 지금 방을 밝힙니다. 방 이름이 없는 곳에선 점이 흐려집니다.",
+    "|cffffd100내 위치:|r 블리자드가 인던 안 좌표를 막아서, 게임이 알려 주는 방 이름·보스 전투·우두머리가 보일 때(이름표·대상)·입구로 대략 위치(금색 점)를 찍고 지금 방을 밝힙니다. 방 이름이 없는 곳에선 점이 흐려집니다. 아래 띠에 다음 우두머리",
+    "|cffffd100파티원:|r 파티원이 던전 네비나 Forever Dungeon Routes 를 쓰면 그 사람이 있는 방이 주황색으로 밝고 이름이 뜹니다",
     "|cffffd100우두머리:|r 지도에 해골 + 순서 번호, 마우스를 올리면 공략 메모. 잡으면 자동으로 체크. " .. KEY .. "/던전 보스초기화|r 로 체크 지우기",
     "|cffffd100추천 동선:|r 입구(초록 동그라미)에서 마지막 우두머리까지 초록에서 빨강으로 바뀌는 선과 화살표, 곁길은 점선. 파란 네모 = 다른 층(누르면 이동), 느낌표 = 메모",
     "|cffffd100신규 던전:|r 포에버 신규 던전 9곳은 게임에 지도 그림이 없어 게임 미니맵 그림을 이어 붙여 보여 줍니다. 목록에 레벨과 함께 나옵니다",
@@ -659,6 +661,10 @@ local function slash(msg)
     say("우두머리 표시·목록: " .. (db.showBosses and OK .. "켜짐|r" or NG .. "꺼짐|r"))
     if ns.OnView then ns.OnView() end
     if ns.RefreshSide then ns.RefreshSide() end
+  elseif lower == "파티" or lower == "party" then
+    db.showParty = not db.showParty
+    say("파티원 위치: " .. (db.showParty and OK .. "켜짐|r" or NG .. "꺼짐|r"))
+    if ns.OnView then ns.OnView() end
   elseif lower == "동선" or lower == "route" then
     db.showRoute = not db.showRoute
     say("추천 동선: " .. (db.showRoute and OK .. "켜짐|r" or NG .. "꺼짐|r"))
