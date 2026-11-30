@@ -24,7 +24,7 @@ DUNGEONS = [
     (34,  "스톰윈드 지하감옥",    "dungeon", "thestockade",           ["thestockade1"]),
     (90,  "놈리건",               "dungeon", "gnomeregan",            [f"gnomeregan{i}" for i in range(1, 5)]),
     (47,  "가시덩굴 우리",        "dungeon", "razorfenkraul",         ["razorfenkraul1"]),
-    (189, "붉은십자군 수도원",    "dungeon", "scarletmonasteryold",   [("scarletmonastery1", "묘지"), ("scarletmonastery2", "도서관"),
+    (189, "붉은십자군 수도원",    "dungeon", "scarletmonastery",      [("scarletmonastery1", "묘지"), ("scarletmonastery2", "도서관"),
                                                                          ("scarletmonastery3", "무기고"), ("scarletmonastery4", "대성당")]),
     (129, "가시덩굴 구릉",        "dungeon", "razorfendowns",         ["razorfendowns1"]),
     (70,  "울다만",               "dungeon", "uldaman",               ["uldaman1", "uldaman2"]),

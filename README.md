@@ -49,7 +49,8 @@ GitHub Actions 가 애드온 zip + 목록 + 도우미 exe 를 빌드해 Release 
 
 ```
 addons/              애드온 하나당 폴더 하나 (폴더 이름 = .toc 이름)
-  DungeonNav/        던전 네비: 인던 들어가면 그 던전 지도 + 그 던전 퀘스트 목록 자동 표시 (/던전)
+  DungeonNav/        던전 네비: 인던 들어가면 그 던전 지도, 지금 방·대략 내 위치, 우두머리 순서·자동 체크, 던전 퀘스트 (/던전)
+                     Guide.lua 는 Forever Dungeon Routes(MIT) 데이터에서 뽑음 (tools/fdr/gen_dungeon_guide.py)
   DNProbe/           던전 안 맵/좌표 기능 진단 (진단용)
   MacroKit/          매크로 공방: 템플릿 골라 빈칸 채우면 매크로 생성 (/매공)
   WatchKit/          표시판·마법봉 알림: 기술·버프·아이템 아이콘 줄 + 깜빡한 것(마법봉 사격, 빠진 버프, 무기 독) 단축바 버튼 반짝 (/표시판, /마법봉)
@@ -64,8 +65,9 @@ installer/
 tools/
   build.ps1          빌드 (-Zip 릴리스 파일, -Helper 도우미 exe) — 보통 GitHub Actions 가 실행
   release.ps1        릴리스 태그 만들기
+  fdr/               Forever Dungeon Routes(MIT) 데이터 → 던전 네비 Guide.lua (gen_dungeon_guide.py)
   casc/              게임 데이터(CASC) 읽기 도구 (지도 그림 추출, DungeonNav Data.lua 생성, check_spells.py 주문 번호 검증, gen_map_data.py 지도 도우미 데이터, wdc5.py db2 표 읽기)
-docs/                개발 문서 (MacroKit.md, MacroKit-spells.txt 주문 번호 검증 결과, QoLKit.md, KillShot.md, WatchKit.md, MapKit.md)
+docs/                개발 문서 (MacroKit.md, MacroKit-spells.txt 주문 번호 검증 결과, QoLKit.md, KillShot.md, WatchKit.md, MapKit.md, DungeonNav.md)
 .github/workflows/   GitHub Actions 빌드/릴리스
 dist/                빌드 결과 (git 에 안 올림)
 ```

@@ -1,7 +1,7 @@
 -- 던전 네비 (DungeonNav)
 -- 인던에 들어가면 그 던전 지도(게임 데이터의 지도 그림)를 자동으로 띄운다.
--- 블리자드가 인던 안 좌표를 애드온에 주지 않으므로, 내 위치는 지도를 클릭해 직접 표시한다.
--- (언젠가 좌표를 받을 수 있게 되면 화살표도 자동으로 표시한다.)
+-- 블리자드가 인던 안 좌표를 애드온에 주지 않으므로, 내 위치는 Tracker.lua 가 방 이름·보스 전투로 추정하고,
+-- 지도를 클릭해 직접 별로 표시할 수도 있다.
 
 local ADDON, ns = ...
 local TAG = "|cffffd100[던전 네비]|r "
@@ -9,7 +9,8 @@ local OK, NG, DIM, KEY = "|cff44ff44", "|cffff5555", "|cffaaaaaa", "|cffffff00"
 
 local MAP_W, MAP_H = 1002, 668      -- 지도 그림 중 실제로 보이는 영역 (타일 4x3 = 1024x768 중)
 local MIN_W, MAX_W = 300, 1400
-local DEFAULTS = { width = 640, alpha = 1, autoOpen = true, lastFloor = {}, pins = {}, welcomed = false, questPanel = true }
+local DEFAULTS = { width = 640, alpha = 1, autoOpen = true, lastFloor = {}, pins = {}, welcomed = false, questPanel = true,
+  showRoom = true, showBosses = true, followFloor = true, kills = {} }
 
 local db                             -- DungeonNavDB
 local current, floorIdx              -- 지금 보여 주는 던전 ID / 층 번호
@@ -131,6 +132,7 @@ local function setWidth(w)
   db.width = math.max(MIN_W, math.min(MAX_W, math.floor(w)))
   layout()
   showPin()
+  notifyView()
 end
 
 -- 오른쪽 아래 모서리 손잡이: 끌어서 크기 조절 (왼쪽 위는 제자리에 둔다)
@@ -166,6 +168,10 @@ grip:SetScript("OnMouseUp", function(self)
   db.point = { point, rel, x, y }
 end)
 
+local function notifyView()
+  if ns.OnView then ns.OnView() end
+end
+
 local function showFloor()
   local d = ns.Dungeons[current]
   if not d then return end
@@ -179,6 +185,8 @@ local function showFloor()
   nextBtn:SetEnabled(multi and floorIdx < #d.floors)
   db.lastFloor[current] = floorIdx
   showPin()
+  notifyView()
+  if ns.RefreshSide then ns.RefreshSide() end
 end
 
 local function open(id, floor)
@@ -262,7 +270,7 @@ end
 
 local posState   -- 마지막 안내 상태 (같은 글을 매번 다시 쓰지 않게)
 local function setPosState(state, text)
-  if posState == state then return end
+  if posState == state and posText:GetText() == text then return end
   posState = state
   posText:SetText(text)
 end
@@ -281,7 +289,7 @@ local function updateArrow()
   if pos then x, y = pos:GetXY() end
   if not x or (x == 0 and y == 0) then
     arrow:Hide()
-    setPosState("blocked", "인던 안 좌표는 블리자드가 막음 · 클릭으로 위치 표시")
+    setPosState("blocked", ns.StatusText and ns.StatusText() or "인던 안 좌표는 블리자드가 막음 · 클릭으로 위치 표시")
     return
   end
   local fi = floorForUiMap(uiMapID)
@@ -391,7 +399,7 @@ BINDING_NAME_DUNGEONNAV_TOGGLE = "던전 지도 열기/닫기"
 
 local questBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 questBtn:SetSize(64, 22)
-questBtn:SetText("퀘스트")
+questBtn:SetText("보스·퀘")
 questBtn:SetPoint("LEFT", listBtn, "RIGHT", 6, 0)
 
 local qp = CreateFrame("Frame", "DungeonNavQuestFrame", f, "BasicFrameTemplateWithInset")
@@ -401,7 +409,7 @@ qp:SetWidth(230)
 qp:Hide()
 qp.title = qp:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 qp.title:SetPoint("TOP", 0, -5)
-qp.title:SetText("이 던전 퀘스트")
+qp.title:SetText("우두머리 · 퀘스트")
 qp.text = qp:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 qp.text:SetPoint("TOPLEFT", 12, -30)
 qp.text:SetPoint("RIGHT", -12, 0)
@@ -469,6 +477,11 @@ local function refreshQuests()
   if not qp:IsShown() then return end
   local found, collapsed, quests = dungeonQuests()
   local L = {}
+  if ns.BossLines then
+    for _, line in ipairs(ns.BossLines()) do L[#L + 1] = line end
+    if #L > 0 then L[#L + 1] = " " end
+  end
+  L[#L + 1] = "|cffffd100퀘스트|r"
   if not currentInstance() then
     L[#L + 1] = "|cffaaaaaa인던 안에서 그 던전의 퀘스트를 보여 줍니다.|r"
   elseif not found then
@@ -501,15 +514,16 @@ end
 questBtn:SetScript("OnClick", function() setQuestShown(not qp:IsShown()) end)
 questBtn:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_TOP")
-  GameTooltip:SetText("이 던전 퀘스트", 1, 1, 1)
-  GameTooltip:AddLine("퀘스트 목록에서 지금 던전에 해당하는 퀘스트와 목표 진행도를 지도 왼쪽에 보여 줍니다.", nil, nil, nil, true)
+  GameTooltip:SetText("우두머리 · 퀘스트", 1, 1, 1)
+  GameTooltip:AddLine("지도 왼쪽에 이 던전 우두머리 순서(잡으면 자동 체크)와, 퀘스트 목록에서 이 던전 퀘스트·목표 진행도를 보여 줍니다.", nil, nil, nil, true)
   GameTooltip:Show()
 end)
 questBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 f:HookScript("OnShow", function()
-  qp:SetShown(db.questPanel and currentInstance() ~= nil)
+  qp:SetShown(db.questPanel and (currentInstance() ~= nil or (ns.Guide and ns.Guide[current] ~= nil)))
   refreshQuests()
 end)
+ns.RefreshSide = refreshQuests
 local qev = CreateFrame("Frame")
 qev:RegisterEvent("QUEST_LOG_UPDATE")
 qev:SetScript("OnEvent", refreshQuests)
@@ -545,10 +559,14 @@ local function showHelp()
     "  " .. KEY .. "/던전 자동|r       인던 들어갈 때 자동으로 열기 켜기/끄기 (지금: " .. (db.autoOpen and OK .. "켜짐|r" or NG .. "꺼짐|r") .. ")",
     "  " .. KEY .. "/던전 크기 400|r   지도 크기 바꾸기 (" .. MIN_W .. "~" .. MAX_W .. ", 창 오른쪽 아래 모서리를 끌어도 됨)",
     "  " .. KEY .. "/던전 초기화|r     창 위치/크기/투명도 되돌리기",
+    "  " .. KEY .. "/던전 보스초기화|r 우두머리 체크 지우기",
+    "  " .. KEY .. "/던전 보스|r · " .. KEY .. "/던전 방|r · " .. KEY .. "/던전 따라가기|r  우두머리 표시 / 지금 방 밝히기 / 내 위치 층 따라가기 켜고 끄기",
     "  " .. KEY .. "/던전 도움말|r     이 안내",
     "|cffffd100[퀘스트] 버튼:|r 인던 안에서 그 던전의 퀘스트와 목표 진행도를 지도 왼쪽에 보여 줍니다.",
     "|cffffd100지도 위에서:|r 클릭 = 내 위치에 별 표시, 우클릭 = 지우기, 휠 = 층 바꾸기, Ctrl+휠 = 크기, Alt+휠 = 투명도, 끌기 = 이동",
-    "|cffffd100내 위치 화살표가 없는 이유:|r 블리자드가 인던 안에서는 애드온에 좌표를 주지 않습니다(모든 애드온 공통). 대신 지도를 클릭해 별로 표시하세요. 층마다 하나씩, 인던에 새로 들어오면 지워집니다.",
+    "|cffffd100내 위치:|r 블리자드가 인던 안 좌표를 막아서, 게임이 알려 주는 방 이름·보스 전투·입구로 대략 위치(금색 점)를 찍고 지금 방을 밝힙니다. 방 이름이 없는 곳에선 점이 흐려집니다.",
+    "|cffffd100우두머리:|r 지도에 해골 + 순서 번호, 마우스를 올리면 공략 메모. 잡으면 자동으로 체크. " .. KEY .. "/던전 보스초기화|r 로 체크 지우기",
+    "|cffffd100직접 표시:|r 지도 클릭 = 별 표시(층마다 하나, 인던에 새로 들어오면 지워짐), 우클릭 = 지우기",
     "|cffffd100단축키:|r ESC > 설정 > 단축키 > 던전 네비 에서 지정할 수 있습니다.",
   }
   for _, l in ipairs(lines) do print(TAG .. l) end
@@ -581,6 +599,21 @@ local function slash(msg)
     else
       say(("지도 너비는 지금 %d 입니다. 예) %s/던전 크기 400|r  (범위 %d~%d, 창 오른쪽 아래 모서리를 끌어도 됩니다)"):format(db.width, KEY, MIN_W, MAX_W))
     end
+  elseif lower == "방" or lower == "room" then
+    db.showRoom = not db.showRoom
+    say("지금 있는 방 밝히기: " .. (db.showRoom and OK .. "켜짐|r" or NG .. "꺼짐|r"))
+    if ns.OnView then ns.OnView() end
+  elseif lower == "보스" or lower == "boss" then
+    db.showBosses = not db.showBosses
+    say("우두머리 표시·목록: " .. (db.showBosses and OK .. "켜짐|r" or NG .. "꺼짐|r"))
+    if ns.OnView then ns.OnView() end
+    if ns.RefreshSide then ns.RefreshSide() end
+  elseif lower == "따라가기" or lower == "follow" then
+    db.followFloor = (db.followFloor == false)
+    say("내 위치 층으로 지도 자동 전환: " .. (db.followFloor and OK .. "켜짐|r" or NG .. "꺼짐|r"))
+  elseif lower == "보스초기화" or lower == "bossreset" then
+    if ns.ResetKills then ns.ResetKills() end
+    say("우두머리 체크를 지웠습니다.")
   elseif lower == "초기화" or lower == "reset" then
     db.width, db.alpha, db.point = DEFAULTS.width, DEFAULTS.alpha, nil
     f:ClearAllPoints()
@@ -598,6 +631,18 @@ local function slash(msg)
     end
   end
 end
+
+-- Tracker.lua 가 쓰는 것
+ns.frame, ns.canvas = f, canvas
+ns.MAP_W, ns.MAP_H = MAP_W, MAP_H
+ns.CurrentInstance = currentInstance
+function ns.View() return current, floorIdx end
+function ns.ShowFloorIndex(i)
+  if not current or not ns.Dungeons[current] then return end
+  if i and i ~= floorIdx then floorIdx = i; showFloor() end
+end
+function ns.Say(msg) say(msg) end
+function ns.DB() return db end
 
 SLASH_DUNGEONNAV1 = "/던전"
 SLASH_DUNGEONNAV2 = "/dn"
