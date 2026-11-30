@@ -211,19 +211,34 @@ local function drawMarkers(iid, floor)
   end
 end
 
+local arrowDot
 local function drawDot(iid, floor)
   if not dot then
     dot = layer:CreateTexture(nil, "OVERLAY", nil, 7)
     dot:SetTexture("Interface\\COMMON\\Indicator-Yellow")
     dot:SetSize(22, 22)
+    arrowDot = layer:CreateTexture(nil, "OVERLAY", nil, 7)
+    arrowDot:SetTexture("Interface\\Minimap\\MinimapArrow")
+    arrowDot:SetSize(28, 28)
   end
   local d = state.dot
-  if not d or state.iid ~= iid or d.floor ~= floor then dot:Hide() return end
+  dot:Hide()
+  arrowDot:Hide()
+  if not d or state.iid ~= iid or d.floor ~= floor then return end
   local x, y = px(d.x, d.y)
-  dot:ClearAllPoints()
-  dot:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
-  dot:SetAlpha(d.fresh and 1 or 0.45)
-  dot:Show()
+  local tex = dot
+  if d.precise and GetTime() - (d.t or 0) < 5 then
+    -- 정밀 위치: 바라보는 방향 화살표 (방향을 못 받으면 점)
+    local ok, facing = pcall(GetPlayerFacing)
+    if ok and type(facing) == "number" and not secret(facing) then
+      tex = arrowDot
+      tex:SetRotation(facing)
+    end
+  end
+  tex:ClearAllPoints()
+  tex:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+  tex:SetAlpha((d.fresh or d.precise) and 1 or 0.45)
+  tex:Show()
 end
 
 -- 추천 동선 ------------------------------------------------------------------------------
@@ -418,6 +433,7 @@ function ns.OnView()
   drawMarkers(iid, floor)
   drawDot(iid, floor)
   if ns.DrawParty then ns.DrawParty(iid, floor) end
+  if ns.UpdateLocator then ns.UpdateLocator() end
 end
 
 -- 아래 띠 글자 (좌표 대신)
@@ -432,6 +448,8 @@ function ns.StatusText()
   else
     s = "|cffaaaaaa인던 안 좌표는 막혀 있음 · 방 이름·보스로 추정|r"
   end
+  local ls = state.iid and ns.Locator and ns.Locator.Status()
+  if ls then s = s .. "  |cff88ccff" .. ls .. "|r" end
   local iid, floor = ns.View()
   local g = iid and iid == state.iid and guide(iid)
   if g then
@@ -472,9 +490,41 @@ local function follow(floor)
   if iid == state.iid and ns.DB().followFloor ~= false then ns.ShowFloorIndex(floor) end
 end
 
+local function preciseRecent()
+  local d = state.dot
+  return d and d.precise and GetTime() - (d.t or 0) < 3
+end
+
 local function setDot(floor, x, y, how)
+  if preciseRecent() then return end      -- 정밀 위치가 살아 있으면 추정값으로 덮지 않는다
   state.dot = { floor = floor, x = x, y = y, how = how, fresh = true }
   follow(floor)
+end
+
+-- 정밀 위치 (Locator.lua): 세계 좌표 → 층·지도 좌표
+function ns.OnPreciseFix(iid, x, y, rms)
+  if iid ~= state.iid or not ns.Locator then return end
+  local viewIid, viewFloor = ns.View()
+  local prefer = (viewIid == iid and viewFloor) or (state.dot and state.dot.floor)
+  local fl, u, v = ns.Locator.ToFloor(iid, x, y, prefer)
+  if not fl then return end
+  local changed = not state.dot or state.dot.floor ~= fl
+  state.dot = { floor = fl, x = u, y = v, how = "정밀", fresh = true, precise = true, t = GetTime(), rms = rms }
+  if changed then follow(fl) end
+  if viewIid == iid then drawDot(iid, viewFloor) end
+end
+
+local function locatorWanted()
+  return state.iid and ns.Locator and ns.DB().precise ~= false and ns.frame:IsShown() and ns.View() == state.iid
+end
+
+function ns.UpdateLocator(force)
+  if not ns.Locator then return end
+  if locatorWanted() then
+    ns.Locator.Start(state.iid, force)
+  elseif ns.Locator.Running() then
+    ns.Locator.Stop()
+  end
 end
 
 local function refresh()
@@ -492,7 +542,7 @@ local function readRoom()
     if room then
       local fl, x, y = roomPlace(room)
       if fl then setDot(fl, x, y, "방 이름") end
-    elseif state.dot then
+    elseif state.dot and not state.dot.precise then
       state.dot.fresh = false        -- 아는 방을 벗어났다: 지나온 자리로 흐리게
     end
   end
@@ -524,6 +574,10 @@ local function entered(iid, isReload)
   C_Timer.After(1, readRoom)
 end
 
+-- 정밀 위치는 던전 지도 창이 열려 있고 그 인던을 보고 있을 때만 잰다 (닫으면 추적을 되돌린다)
+ns.frame:HookScript("OnShow", function() C_Timer.After(0.5, function() ns.UpdateLocator() end) end)
+ns.frame:HookScript("OnHide", function() ns.UpdateLocator() end)
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -540,7 +594,12 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
   if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
     local iid = ns.CurrentInstance()
     if iid ~= state.iid then
+      if ns.Locator then
+        ns.Locator.Stop()
+        ns.Locator.held = false        -- 새 인던: 다시 재도 된다
+      end
       entered(iid, event == "PLAYER_ENTERING_WORLD" and a2)
+      C_Timer.After(2, function() ns.UpdateLocator() end)
     else
       C_Timer.After(0, readRoom)
     end

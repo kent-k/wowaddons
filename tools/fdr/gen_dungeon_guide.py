@@ -167,7 +167,7 @@ def main(fdr):
     routes = lua_routes(os.path.join(data, "DefaultRoutes.lua"))
     ours = lua_assign(os.path.join(ROOT, "addons", "DungeonNav", "Data.lua"), "ns.Dungeons")
 
-    out, levels, new = {}, {}, {}
+    out, levels, new, worlds = {}, {}, {}, {}
     for dg in dungeons:
         iid = dg["instanceID"]
         lv = items(dg.get("levels"))
@@ -193,6 +193,12 @@ def main(fdr):
                 fmap[uim] = len(nd["floors"])
         if not fmap:
             continue
+        # 정밀 위치용: 층마다 게임 세계 좌표 범위 (x 북쪽, y 서쪽). 그림 층은 기울어진 변환(frame)
+        for uim, idx in fmap.items():
+            fl = floors.get(uim) or pictures.get(uim) or {}
+            wd = items(fl.get("world"))
+            if len(wd) == 4:
+                worlds.setdefault(iid, {})[idx] = (uim, wd, items(fl.get("frame")) if fl.get("frame") else None)
         g = out.setdefault(iid, {"wings": [], "rooms": [], "bosses": [], "entrances": [], "paths": [], "links": [], "notes": []})
         key = dg["key"]
         g["wings"].append((key, ko(dg, "name"), sorted(set(fmap.values()))))
@@ -311,6 +317,60 @@ def main(fdr):
             sum(1 for b in g["bosses"] if b[1] is not None), len(g["entrances"]), len(g["paths"]), len(g["links"]),
             len(g["notes"]), extra))
     print("→", path)
+    write_world(worlds)
+
+
+def write_world(worlds):
+    """World.lua: 정밀 위치(내비게이션 거리 삼변측량)용 기준점과 층 범위. 게임 데이터(CASC)가 필요하다."""
+    sys.path.insert(0, os.path.join(ROOT, "tools", "casc"))
+    import casc
+    import wdc5
+    from wdc5 import f32
+    c = casc.Casc()
+
+    def table(fdid):
+        return wdc5.read(c.read_ekey(c.encoding[c.root[fdid][0][2]], allow_encrypted=True))
+
+    taxi = table(1068100)          # TaxiNodes.db2: [이름, 위치(xyz), ..., ID, 대륙, 조건, ..., 플래그, ...]
+    anchors = []
+    for tid, v in sorted(taxi.items()):
+        cont, flags = v[5], v[8]
+        if cont in (0, 1) and flags:
+            x, y, z = (f32(t) for t in v[1])
+            anchors.append((tid, x, y, z, cont))
+    ua = table(1957219)            # UiMapAssignment.db2: 층 높이 범위
+    zr = {}
+    for v in ua.values():
+        r = [f32(t) for t in v[2]]
+        if abs(r[2]) < 100000 and abs(r[5]) < 100000:
+            lo, hi = zr.get(v[4], (r[2], r[5]))
+            zr[v[4]] = (min(lo, r[2]), max(hi, r[5]))
+    path = os.path.join(ROOT, "addons", "DungeonNav", "World.lua")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("-- 자동 생성 파일: tools/fdr/gen_dungeon_guide.py (게임 데이터 %s). 손으로 고치지 말 것.\n" % casc.BUILD_VERSION)
+        f.write("-- 정밀 위치(Locator.lua): 비행 지점까지의 내비게이션 거리로 인던 안 위치를 계산한다.\n")
+        f.write("local _, ns = ...\n\n")
+        f.write("-- 기준점 = 비행 지점 (TaxiNodes.db2): { ID, x, y, z, 대륙 }  x 북쪽, y 서쪽 (야드)\n")
+        f.write("ns.Anchors = {\n")
+        for a in anchors:
+            f.write("  { %d, %s, %s, %s, %d },\n" % (a[0], num(a[1], 1), num(a[2], 1), num(a[3], 1), a[4]))
+        f.write("}\n\n")
+        f.write("-- [instanceMapID][층] = { minX, minY, maxX, maxY, 최저z 또는 nil, 최고z 또는 nil, frame(그림 층의 변환) 또는 nil }\n")
+        f.write("-- 지도 좌표: frame 이 없으면 u = (maxY - y) / (maxY - minY), v = (maxX - x) / (maxX - minX)\n")
+        f.write("--           frame = {a, b, c, d, e, f} 이면 u = a*x + b*y + c, v = d*x + e*y + f\n")
+        f.write("ns.FloorWorld = {\n")
+        for iid in sorted(worlds):
+            f.write("  [%d] = {\n" % iid)
+            for idx in sorted(worlds[iid]):
+                uim, wd, fr = worlds[iid][idx]
+                lo, hi = zr.get(uim, (None, None))
+                f.write("    [%d] = { %s, %s, %s, %s, %s, %s, %s },\n" % (
+                    idx, num(wd[0], 2), num(wd[1], 2), num(wd[2], 2), num(wd[3], 2),
+                    "nil" if lo is None else num(lo, 1), "nil" if hi is None else num(hi, 1),
+                    "nil" if not fr else "{ " + ", ".join(repr(float(t)) for t in fr) + " }"))
+            f.write("  },\n")
+        f.write("}\n")
+    print("기준점 %d곳, 층 범위 %d개 →" % (len(anchors), sum(len(v) for v in worlds.values())), path)
 
 
 if __name__ == "__main__":
