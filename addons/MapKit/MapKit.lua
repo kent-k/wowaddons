@@ -17,7 +17,8 @@ local OPTIONS = {
   { "dungeons", "던전·공격대 입구", true },
   { "flights", "비행 조련사", true },
   { "spirits", "영혼의 치유사", false },
-  { "auction", "경매장·은행", true },
+  { "auction", "경매장", true },
+  { "bank", "은행", true },
   { "inn", "여관 주인", true },
   { "repair", "수리 상인", true },
   { "mail", "우편함", true },
@@ -250,13 +251,14 @@ local function collect(id)
     end
   end
   local npcs = ns.Npcs and ns.Npcs[id]
-  if npcs and (db.auction or db.trainers or db.profs or db.inn or db.repair or db.mail) then
+  if npcs and (db.auction or db.bank or db.trainers or db.profs or db.inn or db.repair or db.mail) then
     local _, myClass = UnitClass("player")
     local myFac = (UnitFactionGroup("player") == "Horde") and "H" or "A"
     for _, n in ipairs(npcs) do
       local x, y, kind, cls, grade, fac, name, sub = n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8]
       if fac and fac:find(myFac, 1, true) then
-        if ((kind == "auction" or kind == "bank") and db.auction)
+        if (kind == "auction" and db.auction)
+          or (kind == "bank" and db.bank)
           or (kind == "class" and db.trainers and cls == myClass)
           or (kind == "prof" and db.profs)
           or (kind == "inn" and db.inn)
@@ -415,11 +417,11 @@ local function onoff(v) return v and (OK .. "켬|r") or (NG .. "끔|r") end
 local CMD = {
   { "안개", "reveal" }, { "출구", "exits" }, { "탈것", "travel" }, { "던전", "dungeons" },
   { "비행", "flights" }, { "치유사", "spirits" }, { "레벨", "levels" }, { "색", "tint" },
-  { "경매장", "auction" }, { "여관", "inn" }, { "수리", "repair" }, { "우편함", "mail" }, { "훈련사", "trainers" }, { "전문기술", "profs" }, { "낚시", "fishing" },
+  { "경매장", "auction" }, { "은행", "bank" }, { "여관", "inn" }, { "수리", "repair" }, { "우편함", "mail" }, { "훈련사", "trainers" }, { "전문기술", "profs" }, { "낚시", "fishing" },
   { "이동", "unlock" }, { "바탕", "noblack" },
 }
 local ALIAS = { fog = "reveal", exit = "exits", travel = "travel", dungeon = "dungeons", flight = "flights",
-  spirit = "spirits", level = "levels", auction = "auction", inn = "inn", repair = "repair", mail = "mail", trainer = "trainers", prof = "profs", fishing = "fishing", tint = "tint", move = "unlock", black = "noblack" }
+  spirit = "spirits", level = "levels", auction = "auction", bank = "bank", inn = "inn", repair = "repair", mail = "mail", trainer = "trainers", prof = "profs", fishing = "fishing", tint = "tint", move = "unlock", black = "noblack" }
 
 local function help()
   say("버전 " .. ns.VERSION .. " — 큰 지도(M)에 안 가 본 곳까지 다 보이고, 출구·탈것·던전 입구·비행 조련사를 표시합니다.")
