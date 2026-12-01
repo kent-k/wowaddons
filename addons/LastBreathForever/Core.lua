@@ -1,0 +1,1565 @@
+-- Last Breath Forever - about how many seconds the current target has left.
+-- The target's health is secret for addons: nothing here compares it or calculates with it.
+-- The game works the seconds out itself and hands back a value that can only be shown.
+
+local ADDON, ns = ...
+ns.VERSION = "0.2.6"
+-- the commit of a packaged build (filled in by git archive); nil in a checkout
+ns.BUILD = ("$Format:%h$"):match("^%x+$")
+ns.VERSION_TEXT = ns.VERSION .. (ns.BUILD and " (" .. ns.BUILD .. ")" or "")
+local L = ns.L
+local Skin = ns.Skin
+
+local TICK = 0.2
+local MIN_HITS = 3         -- hits on the target before an estimate shows
+local MIN_TIME = 2         -- seconds since the first hit before an estimate shows
+local TRASH_EARLY = 3      -- group trash: seconds of the pull not counted (the tank alone)
+local FULL = 0.90          -- a target taken out of combat counts as full from here up
+local STEP = 0.025         -- other targets: bands of this width, each with its own estimate
+local LOWEST = 0.20        -- a target first hit below this share gets no estimate
+-- how much must be lost since the start before a number shows. Solo: 5 % (a target that
+-- was already hurt: 7.5 % below its band's middle). In a group or on a boss the damage
+-- needs time to build up: after 10 s and 3 % (hurt: 7.5 %), or earlier once 20 % is lost
+local LOST_SOLO, LOST_HURT = 0.05, 0.075
+local GROUP_TIME, LOST_GROUP, LOST_EARLY = 10, 0.03, 0.20 -- bosses
+local LOST_TRASH, LOST_TRASH_HURT = 0.08, 0.10            -- other enemies in a group
+local MIN_HITS_PLATE = 5   -- nameplates that are neither target nor focus: hits come in bursts
+local IDLE_PLATE = 4       -- such a nameplate shows nothing when its last hit is older than this
+local EVADE = 3            -- a unit out of combat with no hit for this long starts anew
+local CAP = 3600           -- the longest estimate (seconds)
+local SLOTS = 8            -- targets remembered during one fight
+local PLATES = 20          -- enemies followed by their nameplates at once
+ns.LIMITS = { 0, 30, 60, 120, 300, 600 } -- "Show from": 0 = always
+ns.PLATE_AT = { "TOP", "RIGHT", "LEFT" } -- above, right or left of the nameplate
+ns.PLATE_Y, ns.PLATE_X = 60, 100 -- the offsets go from minus to plus this
+ns.PLATE_LIMITS = { 30, 60, 90 } -- above nameplates: seconds only, up to 1:30
+ns.URGENTS = { 0, 5, 10, 15, 20, 30, 45, 60 } -- "Last seconds in red": 0 = off
+-- longer times read as minutes: "~2:30" (to 10 s) from LONG s up, "~12 min" from MINUTES s up
+local LONG, MINUTES = 90, 600
+local SECONDS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 50, 60,
+  75, 90, 120, 150, 180, 240, 300, 450, 600, 900, 1200, 1800, 2700, 3600 }
+
+local DEFAULTS = {
+  locked = true,
+  scale = 1,       -- size of the seconds and the icon
+  icon = true,
+  tilde = true,    -- "~" before the seconds (they are an estimate)
+  limit = 300,     -- seconds: show from here down (0 = always)
+  urgent = 10,     -- seconds: red from here down (0 = off)
+  elite = false,   -- only elite, rare and boss targets
+  focus = false,   -- a second frame for the focus
+  focusSame = true, -- the focus frame uses the target frame's settings
+  plates = true,   -- follow enemies by their nameplates, also while they are not the target
+  allPlates = true, -- seconds above every enemy's nameplate
+  plateSame = false, -- the nameplates use the target frame's settings (own ones by default)
+  plateAt = "RIGHT", -- where the seconds stand at the nameplate: right of it (each number in its own
+                     -- enemy's row, also when nameplates are stacked), above it or left of it
+  plateY = 6,      -- moved up (+) or down (-) from there (pixels)
+  plateX = 0,      -- moved right (+) or left (-) from there (pixels)
+  language = "auto", -- "auto" = the game's language, else one of ns.LANGUAGES
+}
+ns.DEFAULTS = DEFAULTS
+ns.LOOK = { "scale", "icon", "tilde", "limit", "urgent", "elite" } -- what each frame can have of its own
+
+local db
+local function Print(fmt, ...)
+  DEFAULT_CHAT_FRAME:AddMessage("|cffd650f0Last Breath Forever|r " .. string.format(fmt, ...))
+end
+ns.Print = Print
+
+------------------------------------------------------------------------
+-- safe reads
+------------------------------------------------------------------------
+local function IsSecret(v) return issecretvalue ~= nil and issecretvalue(v) or false end
+
+-- a plain boolean, or nil when the game keeps the answer to itself
+local function Bool(f, ...)
+  if type(f) ~= "function" then return nil end
+  local ok, v = pcall(f, ...)
+  if not ok or IsSecret(v) or type(v) ~= "boolean" then return nil end
+  return v
+end
+
+-- a plain string or number, else nil
+local function Plain(f, ...)
+  if type(f) ~= "function" then return nil end
+  local ok, v = pcall(f, ...)
+  if not ok or IsSecret(v) then return nil end
+  local t = type(v)
+  if t ~= "string" and t ~= "number" then return nil end
+  return v
+end
+
+-- where bugs go: named after help, after /lbf check and with the warning
+local BUG_URL = "https://github.com/KesaObscura/LastBreathForever/issues"
+ns.BUG_URL = BUG_URL
+local function BugLink() Print(L.bugReport, BUG_URL) end
+ns.Print, ns.BugLink = Print, BugLink
+
+local warned
+local function Broken(why)
+  -- during /lbf selftest the trouble goes into its list instead of the chat
+  if ns.selfTestNote then ns.selfTestNote(why or "the game did not answer as expected") return end
+  if not warned then
+    warned = true
+    Print("%s", L.warnBroken)
+    BugLink()
+  end
+end
+
+------------------------------------------------------------------------
+-- settings
+------------------------------------------------------------------------
+local function InList(list, v)
+  for _, x in ipairs(list) do if x == v then return true end end
+  return false
+end
+
+local function InitDB()
+  if type(LastBreathForeverDB) ~= "table" then LastBreathForeverDB = {} end
+  db = LastBreathForeverDB
+  for k, v in pairs(DEFAULTS) do
+    if type(db[k]) ~= type(v) then db[k] = v end
+  end
+  -- the look of a frame: the target's lies in db itself, the focus' own in db.f
+  local function look(t, limits)
+    for _, k in ipairs(ns.LOOK) do
+      if type(t[k]) ~= type(DEFAULTS[k]) then t[k] = DEFAULTS[k] end
+    end
+    if t.scale < 0.5 or t.scale > 3 then t.scale = DEFAULTS.scale end
+    if not InList(limits or ns.LIMITS, t.limit) then t.limit = limits and limits[1] or DEFAULTS.limit end
+    if not InList(ns.URGENTS, t.urgent) then t.urgent = DEFAULTS.urgent end
+  end
+  look(db)
+  if type(db.f) ~= "table" then
+    db.f = {}
+    for _, k in ipairs(ns.LOOK) do db.f[k] = db[k] end
+  end
+  look(db.f)
+  if type(db.p) ~= "table" then
+    -- plain numbers at the nameplates: only the last half minute, red like the target frame
+    db.p = { scale = 0.8, icon = false, tilde = false, limit = 30, urgent = 10, elite = false }
+  end
+  if type(db.plateY) ~= "number" or math.abs(db.plateY) > ns.PLATE_Y then db.plateY = DEFAULTS.plateY end
+  if type(db.plateX) ~= "number" or math.abs(db.plateX) > ns.PLATE_X then db.plateX = DEFAULTS.plateX end
+  if not InList(ns.PLATE_AT, db.plateAt) then db.plateAt = DEFAULTS.plateAt end
+  look(db.p, ns.PLATE_LIMITS)
+  db.onPlate = nil -- an option of a test build
+  local known = db.language == "auto"
+  for _, l in ipairs(ns.LANGUAGES) do if l.code == db.language then known = true end end
+  if not known then db.language = "auto" end
+  ns.SetLanguage(db.language)
+  for _, key in ipairs({ "point", "focusPoint", "optPoint" }) do
+    local p = db[key]
+    if p ~= nil and (type(p) ~= "table" or type(p[1]) ~= "number" or type(p[2]) ~= "number") then db[key] = nil end
+  end
+  if type(db.checks) ~= "table" then db.checks = {} end
+  if db.shots ~= true then db.shots = nil end -- test builds only: screenshots during fights
+  ns.db = db
+end
+
+------------------------------------------------------------------------
+-- bands
+------------------------------------------------------------------------
+-- The addon cannot read how much health a unit had when it was first hit, so the health scale
+-- is cut into bands: BANDS[k] = { lo, hi, start } (start = the share the estimate of that band
+-- counts from). The game marks, once, the band the unit is in at its first hit; every band
+-- has its own seconds on screen, and only the marked band's are seen.
+-- Band 1 is "full" (90-100 %, counted from 100 %): only for a unit taken out of combat, whose
+-- first hit may already take a big bite. A unit already fighting uses 2.5 % bands from 100 %
+-- down (a mob at 91 % after an AoE is not taken for full).
+local BANDS = { { lo = FULL, hi = 1.01, start = 1, full = true } }
+do
+  local hi = 1
+  while hi - STEP >= LOWEST - 0.001 do
+    BANDS[#BANDS + 1] = { lo = hi - STEP, hi = hi >= 1 and 1.01 or hi, start = hi - STEP / 2 }
+    hi = hi - STEP
+  end
+end
+-- the bands a unit can be in: taken out of combat, or already fighting
+local FRESH, FIGHTING = { 1 }, {}
+for k = 2, #BANDS do
+  FIGHTING[#FIGHTING + 1] = k
+  if BANDS[k].hi <= FULL + 0.001 then FRESH[#FRESH + 1] = k end
+end
+ns.BANDS = BANDS
+
+------------------------------------------------------------------------
+-- what the game is asked
+------------------------------------------------------------------------
+local ttdCurve, limitCurve, urgentCurve, normalCurve, waitCurve
+local formCurve, minCurve, tenCurve -- which of the three texts, and the minutes and tens of "~2:30"
+local bandCurves = {} -- [k]: yes while the health is inside band k
+local ON, OFF -- the two colours of the yes / no curves, made once
+
+local function NewCurve(colour)
+  local make = C_CurveUtil and (colour and C_CurveUtil.CreateColorCurve or C_CurveUtil.CreateCurve)
+  if not make then return nil end
+  local ok, c = pcall(make)
+  if not ok or not c then return nil end
+  pcall(c.SetType, c, colour and Enum.LuaCurveType.Step or Enum.LuaCurveType.Linear)
+  return c
+end
+
+local function InitCurves()
+  ttdCurve = NewCurve(false)
+  limitCurve, urgentCurve, normalCurve, waitCurve = NewCurve(true), NewCurve(true), NewCurve(true), NewCurve(true)
+  formCurve = NewCurve(true)
+  minCurve, tenCurve = NewCurve(false), NewCurve(false)
+  if minCurve then pcall(minCurve.SetType, minCurve, Enum.LuaCurveType.Step) end
+  if tenCurve then pcall(tenCurve.SetType, tenCurve, Enum.LuaCurveType.Step) end
+  if not (ttdCurve and limitCurve and urgentCurve and normalCurve and waitCurve and formCurve
+      and minCurve and tenCurve and CreateColor) then return false end
+  ON, OFF = CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 0)
+  for k, b in ipairs(BANDS) do
+    local c = NewCurve(true)
+    if not c then return false end
+    c:AddPoint(0, OFF)
+    c:AddPoint(b.lo, ON)
+    if b.hi <= 1 then c:AddPoint(b.hi, OFF) end
+    bandCurves[k] = c
+  end
+  return true
+end
+
+-- the share of health at which a unit has `seconds` left, when it has been losing health
+-- evenly for T seconds since it was at `start`: the same rule the seconds themselves follow
+-- seconds = T * h / (start - h) - shift: shift > 0 when counted from the last hit (solo)
+local shift = 0
+local function ShareAt(seconds, T, start)
+  local x = math.max(seconds + shift, 0)
+  return x * start / (x + T)
+end
+
+-- yes below the share, no above it (yesBelow) or the other way round
+local function Band(curve, share, yesBelow)
+  curve:ClearPoints()
+  curve:AddPoint(0, yesBelow and ON or OFF)
+  curve:AddPoint(math.min(share, 1), yesBelow and OFF or ON)
+end
+
+-- a unit's nameplate frame, when the game shows one
+local function PlateFrame(unit)
+  local get = C_NamePlate and C_NamePlate.GetNamePlateForUnit
+  if type(get) ~= "function" then return nil end
+  local ok, f = pcall(get, unit)
+  if not ok or IsSecret(f) or type(f) ~= "table" then return nil end
+  return f
+end
+local function TargetPlateFrame() return PlateFrame("target") end
+
+local function Percent(unit, curve) return pcall(UnitHealthPercent, unit, false, curve) end
+
+-- the game's yes / no as the opacity of a frame or text; false when that did not work
+local function Opacity(region, unit, curve)
+  local ok, colour = Percent(unit, curve)
+  if not ok or type(colour) ~= "table" then return false end
+  local okA, _, _, _, a = pcall(colour.GetRGBA, colour)
+  return okA and (pcall(region.SetAlpha, region, a)) or false
+end
+
+------------------------------------------------------------------------
+-- tracks: one unit followed through a fight
+------------------------------------------------------------------------
+-- A track counts the hits on its unit and holds one frame per band. The game sets the opacity
+-- of these frames once, at the first hit: visible for the band the unit was in, invisible for
+-- the others. Whatever is shown for the unit sits inside them.
+local root            -- parent of all tracks' frames; it carries the size
+local targetSlots = {} -- tracks of "target": several, so a target met again keeps its count
+local focusTrack
+local cur             -- the track of the current target among targetSlots, or nil
+-- enemies with a nameplate: counted from their first hit while they are not the target, so
+-- their seconds are there the moment they become it (also in dungeons, where a target met
+-- again cannot be told apart otherwise)
+local plateTracks = {} -- [nameplate token] = track
+local platePool = {}   -- free tracks
+local platesOf = {}    -- ["target"] / ["focus"] = the track of that unit's nameplate, or nil
+local plateStat = { seen = 0, hits = 0, yes = 0, no = 0, unknown = 0, shown = 0, kept = 0, reset = 0 } -- for /lbf check
+local cost = { n = 0, sum = 0, max = 0 } -- milliseconds per update, for /lbf check
+local errs = { n = 0 }                   -- errors in the update, for /lbf check
+local inCombat = false
+local encounter       -- the id of the running boss encounter, or nil
+
+local trackIds = 0
+local function NewTrack(unit)
+  trackIds = trackIds + 1
+  local t = { id = trackIds, unit = unit, gates = {}, hits = 0, used = 0, maxHits = 0, asked = 0, failed = 0, bands = FIGHTING }
+  for k = 1, #BANDS do
+    local g = CreateFrame("Frame", nil, root)
+    g:SetAlpha(0)
+    t.gates[k] = g
+  end
+  return t
+end
+
+-- was the unit out of combat when its count began? yes / no / nil (the game did not say)
+local fights = { yes = 0, no = 0, unknown = 0 } -- counted for /lbf check
+local function Fighting(unit)
+  local r = Bool(UnitAffectingCombat, unit)
+  if r == true then fights.yes = fights.yes + 1 elseif r == false then fights.no = fights.no + 1
+  else fights.unknown = fights.unknown + 1 end
+  return r
+end
+
+-- a new count for the unit now in this track
+local function Clear(t)
+  t.guid, t.hit, t.lastHit, t.hits = nil, nil, nil, 0
+  for _, g in ipairs(t.gates) do g:SetAlpha(0) end
+  -- only a unit known to be out of combat may count as full (when the game does not say:
+  -- the narrow bands, which cost at most 1.25 % on a full one)
+  t.bands = (Bool(UnitExists, t.unit) == true and Fighting(t.unit) == false) and FRESH or FIGHTING
+end
+
+local function Hit(t)
+  if not t then return end
+  local now = GetTime()
+  t.hits = t.hits + 1
+  if t.hits > t.maxHits then t.maxHits = t.hits end
+  t.lastHit = now
+  if not t.hit then
+    t.hit = now
+    -- the game marks, once, the band this unit is in now; all other bands stay invisible
+    for _, k in ipairs(t.bands) do
+      if not Opacity(t.gates[k], t.unit, bandCurves[k]) then
+        for _, x in ipairs(t.gates) do x:SetAlpha(0) end
+        t.failed = t.failed + 1
+        break
+      end
+    end
+  end
+end
+
+local function Hostile(unit)
+  return Bool(UnitExists, unit) == true and Bool(UnitCanAttack, "player", unit) == true
+    and Bool(UnitIsDeadOrGhost, unit) == false
+end
+
+local STRONG = { elite = true, rareelite = true, rare = true, worldboss = true }
+local function Wanted(unit, cfg)
+  if not cfg.elite then return true end
+  if STRONG[Plain(UnitClassification, unit) or ""] then return true end
+  return Plain(UnitLevel, unit) == -1
+end
+
+-- counting: the unit has been hit and is alive and wanted. Ready: enough hits and time
+local function Counting(t, cfg)
+  if not t or not t.hit then return false end
+  if Bool(UnitExists, t.unit) ~= true or Bool(UnitIsDeadOrGhost, t.unit) ~= false then return false end
+  return Wanted(t.unit, cfg)
+end
+local function Ready(t, plate)
+  return t.hits >= (plate and MIN_HITS_PLATE or MIN_HITS) and GetTime() - t.hit >= MIN_TIME
+end
+
+-- on a boss the damage builds up over the first seconds (the tank alone, then everyone); other
+-- enemies of a group pull die too fast to wait for that
+local function Boss(unit)
+  if encounter then return true end
+  return Plain(UnitLevel, unit) == -1 or Plain(UnitClassification, unit) == "worldboss"
+end
+local function Grouped()
+  local n = Plain(GetNumGroupMembers)
+  return type(n) == "number" and n > 0
+end
+-- how much must be lost since the start before a number shows
+local function LostNeeded(unit, full, T)
+  if Boss(unit) then
+    return T >= GROUP_TIME and (full and LOST_GROUP or LOST_HURT) or LOST_EARLY
+  elseif Grouped() then
+    return full and LOST_TRASH or LOST_TRASH_HURT
+  end
+  return full and LOST_SOLO or LOST_HURT
+end
+
+-- the target's own track: found again by its id where the game tells units apart
+local useCount = 0
+local function TargetChanged()
+  cur = nil
+  if not Hostile("target") then return end
+  local guid = Plain(UnitGUID, "target")
+  if type(guid) ~= "string" then guid = nil end
+  local best
+  for _, t in ipairs(targetSlots) do
+    if guid and t.guid == guid then cur = t break end
+    if not best or t.used < best.used then best = t end
+  end
+  if not cur then
+    best.unit = "target"
+    Clear(best)
+    best.guid = guid
+    cur = best
+  end
+  useCount = useCount + 1
+  cur.used = useCount
+end
+
+local function FocusChanged()
+  Clear(focusTrack)
+end
+
+-- the track a frame shows. Target, focus and a nameplate can all be the same enemy: then the
+-- count that began first (the longest) is used, in both frames alike, never two counts mixed
+-- which of two counts is used: the one that began first; on a tie (one hit seen by target,
+-- focus and nameplate at the same moment) always the same one, so every frame agrees
+local function Earlier(a, b)
+  if not (a and a.hit) then return b end
+  if not (b and b.hit) then return a end
+  if a.hit ~= b.hit then return a.hit < b.hit and a or b end
+  return a.id < b.id and a or b
+end
+
+-- a nameplate track that is free again
+local function Release(t)
+  Clear(t)
+  t.orphan = nil
+  platePool[#platePool + 1] = t
+end
+
+-- which nameplate is the target and which the focus. When the game does not say whether two
+-- units are the same, their nameplate frames tell. A count kept for a target or focus whose
+-- nameplate went away (an "orphan") goes on in the nameplate when it comes back
+local function FindPlates()
+  for _, unit in ipairs({ "target", "focus" }) do
+    local old = platesOf[unit]
+    local found
+    if db.plates and Bool(UnitExists, unit) == true then
+      local frame
+      for token, t in pairs(plateTracks) do
+        local r = Bool(UnitIsUnit, unit, token)
+        if r == nil then
+          frame = frame or PlateFrame(unit) or false
+          local f = frame and PlateFrame(token)
+          if f and f == frame then r = true end
+          plateStat.unknown = plateStat.unknown + 1
+        end
+        if r == true then plateStat.yes = plateStat.yes + 1 found = token break
+        elseif r == false then plateStat.no = plateStat.no + 1 end
+      end
+    end
+    if found then
+      local t = plateTracks[found]
+      if old and old.orphan and old ~= t and Earlier(old, t) == old then
+        -- the nameplate is back: its count is the one kept meanwhile
+        old.unit, old.orphan = found, nil
+        plateTracks[found] = old
+        Release(t)
+        t = old
+      end
+      platesOf[unit] = t
+    elseif old and old.orphan then
+      platesOf[unit] = old -- no nameplate now: the kept count stays
+    else
+      platesOf[unit] = nil
+    end
+  end
+end
+
+-- an orphan of a unit that changed (new target / focus) is free again
+local function DropOrphan(unit)
+  local t = platesOf[unit]
+  if t and t.orphan then
+    platesOf[unit] = nil
+    local other = unit == "target" and "focus" or "target"
+    if platesOf[other] == t then
+      t.unit = other -- still the other one's count
+    else
+      Release(t)
+    end
+  end
+end
+
+local PlateRemoved
+local function PlateAdded(token)
+  if not db.plates or type(token) ~= "string" then return end
+  if plateTracks[token] then PlateRemoved(token) end -- an ADDED without the REMOVED before it
+  if not Hostile(token) then return end
+  local t = table.remove(platePool)
+  if not t then
+    local n = 0
+    for _ in pairs(plateTracks) do n = n + 1 end
+    if n >= PLATES then return end
+    t = NewTrack(token)
+  end
+  t.unit = token
+  Clear(t)
+  plateTracks[token] = t
+  plateStat.seen = plateStat.seen + 1
+  if ns.PlateView then ns.PlateView(token) end
+end
+
+PlateRemoved = function(token)
+  local t = plateTracks[token]
+  if not t then return end
+  plateTracks[token] = nil
+  if ns.PlateGone then ns.PlateGone(token) end
+  -- still the target's or the focus's count: kept (it goes on with their own hits)
+  local asT, asF = platesOf.target == t, platesOf.focus == t
+  if (asT or asF) and t.hit and Bool(UnitExists, asT and "target" or "focus") == true then
+    t.unit, t.orphan = asT and "target" or "focus", true
+    plateStat.kept = plateStat.kept + 1
+    return
+  end
+  if asT then platesOf.target = nil end
+  if asF then platesOf.focus = nil end
+  Release(t)
+end
+
+local function PlateHit(token)
+  local t = plateTracks[token]
+  if not t then return end
+  plateStat.hits = plateStat.hits + 1
+  Hit(t)
+end
+
+local function ForgetAll()
+  for _, t in ipairs(targetSlots) do Clear(t) t.used = 0 end
+  for _, t in pairs(plateTracks) do Clear(t) end
+  for unit in pairs(platesOf) do DropOrphan(unit) end
+  Clear(focusTrack)
+  useCount = 0
+  cur = nil
+end
+
+-- the end of the player's fight (also Feign Death or Vanish): only the counts of units that are
+-- no longer fighting are forgotten
+local function FightEnded()
+  local function done(t)
+    return t.hit and Bool(UnitAffectingCombat, t.unit) ~= true
+  end
+  for _, t in ipairs(targetSlots) do
+    if t ~= cur then Clear(t) t.used = 0 elseif done(t) then Clear(t) end
+  end
+  for _, t in pairs(plateTracks) do if done(t) then Clear(t) end end
+  for unit, t in pairs(platesOf) do if t.orphan and done(t) then DropOrphan(unit) end end
+  if done(focusTrack) then Clear(focusTrack) end
+end
+
+-- an enemy that reset (evade) while the player fights on: out of combat and no hit for a while
+local function Evaded(t, now)
+  return t and t.hit and now - (t.lastHit or t.hit) > EVADE and Bool(UnitAffectingCombat, t.unit) == false
+end
+local function ForgetEvaded()
+  local now = GetTime()
+  if Evaded(cur, now) then Clear(cur) plateStat.reset = plateStat.reset + 1 end
+  if Evaded(focusTrack, now) then Clear(focusTrack) end
+  for _, t in pairs(plateTracks) do if Evaded(t, now) then Clear(t) end end
+end
+
+-- is `a` the same unit as `b`? true / false, or nil when the game does not say
+local same = { yes = 0, no = 0, unknown = 0 } -- counted for /lbf check
+local function Same(a, b)
+  if Bool(UnitExists, b) ~= true then return false end
+  local r = Bool(UnitIsUnit, a, b)
+  if r == true then same.yes = same.yes + 1 elseif r == false then same.no = same.no + 1
+  else same.unknown = same.unknown + 1 end
+  return r
+end
+
+-- one count per enemy, picked once per update: target, focus and their nameplates read it
+-- from here, so the same enemy shows the same number everywhere by construction
+local chosen = {}
+local function Pick(a, b)
+  if (a and a.hit) or (b and b.hit) then return Earlier(a, b) end
+  return a or b
+end
+local function SameTargetFocus()
+  if Bool(UnitExists, "focus") ~= true or Bool(UnitExists, "target") ~= true then return false end
+  local r = Same("target", "focus")
+  if r ~= nil then return r end
+  if platesOf.target and platesOf.target == platesOf.focus then return true end
+  local a = PlateFrame("target")
+  return a ~= nil and a == PlateFrame("focus")
+end
+local function Resolve()
+  local t = Pick(cur, platesOf.target)
+  local f = Pick(focusTrack, platesOf.focus)
+  chosen.same = SameTargetFocus()
+  if chosen.same then
+    local x = Pick(t, f)
+    t, f = x, x
+  end
+  chosen.target, chosen.focus = t, f
+end
+local function TrackFor(unit)
+  if unit == "target" or unit == "focus" then return chosen[unit] end
+  local plate = plateTracks[unit]
+  if plate and plate == platesOf.target then return chosen.target end
+  if plate and plate == platesOf.focus then return chosen.focus end
+  return plate
+end
+
+------------------------------------------------------------------------
+-- views: the frames on screen (target, focus)
+------------------------------------------------------------------------
+local views = {}
+local lockBtn, setBtn
+
+-- text with letters ("s", "с", "초"): only the game's own font objects keep every alphabet
+local function BigFont(fs)
+  for _, name in ipairs({ "GameFontNormalHugeOutline", "GameFontNormalLargeOutline",
+                          "GameFontHighlightOutline", "GameFontHighlightLarge" }) do
+    if _G[name] then fs:SetFontObject(name) return end
+  end
+end
+
+-- the settings a frame goes by: the focus frame has its own or follows the target's
+local function Cfg(v)
+  if v.plateView then return db.plateSame and db or db.p end
+  if v.unit == "focus" and not db.focusSame then return db.f end
+  return db
+end
+ns.Cfg = Cfg
+
+
+-- the point of the seconds and the point of the nameplate they are fixed to
+local PLATE_POINTS = { TOP = { "BOTTOM", "TOP" }, RIGHT = { "LEFT", "RIGHT" }, LEFT = { "RIGHT", "LEFT" } }
+
+-- a text format with or without the "~" in front (every format starts with it)
+local function Fmt(fmt, cfg)
+  if cfg.tilde then return fmt end
+  return (fmt:gsub("^~", ""))
+end
+ns.Fmt = Fmt
+
+local function Place(v)
+  local hud = v.hud
+  local scale = Cfg(v).scale
+  hud:SetScale(scale)
+  hud:ClearAllPoints()
+  local p = db[v.pointKey]
+  -- at its unit's nameplate (above, right or left of it); its own place without one
+  local plate = v.plateView and PlateFrame(v.unit) or nil
+  v.anchor = plate
+  local at = PLATE_POINTS[db.plateAt] or PLATE_POINTS.TOP
+  if plate and pcall(hud.SetPoint, hud, at[1], plate, at[2], db.plateX / scale, db.plateY / scale) then
+    return
+  end
+  v.anchor = nil
+  hud:ClearAllPoints()
+  if v.plateView then return end
+  if p then
+    -- the point is kept in screen units, so a new size leaves the frame where it is
+    hud:SetPoint("CENTER", UIParent, "BOTTOMLEFT", p[1] / scale, p[2] / scale)
+  else
+    hud:SetPoint("CENTER", UIParent, "CENTER", 0, v.defaultY / scale)
+  end
+end
+
+-- tipTitle and tipText are functions: the texts follow a change of language
+local function HudButton(parent, text, tipTitle, tipText)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(80, 20)
+  Skin.RedButton(b)
+  b:SetNormalFontObject("GameFontNormalSmall")
+  b:SetHighlightFontObject("GameFontHighlightSmall")
+  b:SetText(text)
+  local fs = b:GetFontString()
+  if fs and fs.GetStringWidth then b:SetWidth(math.max(80, math.ceil(fs:GetStringWidth() or 0) + 20)) end
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(tipTitle(), 1, 1, 1)
+    GameTooltip:AddLine(tipText(), 0.82, 0.82, 0.82, true)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  function b:SetLabel(t)
+    self:SetText(t)
+    local f = self:GetFontString()
+    if f and f.GetStringWidth then self:SetWidth(math.max(80, math.ceil(f:GetStringWidth() or 0) + 20)) end
+  end
+  return b
+end
+
+local function HideCells(v)
+  for _, c in ipairs(v.cells) do c.frame:Hide() end
+end
+
+-- puts the view's seconds inside the frames of a track (or nowhere)
+local function Attach(v, track)
+  if v.track == track then return end
+  v.track = track
+  v.longAt = nil -- the minutes texts of the new unit are written at once
+  if track then
+    for k, c in ipairs(v.cells) do
+      c.frame:SetParent(track.gates[k])
+      c.frame:ClearAllPoints()
+      c.frame:SetAllPoints(v.hud)
+    end
+  end
+  HideCells(v)
+end
+
+local function BuildView(unit, pointKey, defaultY, label, plateView)
+  local v = { unit = unit, pointKey = pointKey, defaultY = defaultY, cells = {} }
+  local hud = CreateFrame("Frame", nil, UIParent)
+  v.hud = hud
+  hud:SetSize(150, 32)
+  hud:SetMovable(true)
+  hud:SetClampedToScreen(true)
+  hud:RegisterForDrag("LeftButton")
+  hud:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+  hud:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local x, y = self:GetCenter()
+    if x and y then
+      local scale = Cfg(v).scale
+      db[pointKey] = { x * scale, y * scale }
+      Place(v)
+    end
+  end)
+  -- while unlocked: a dark plate in the addon's colour with a sample
+  v.plate = CreateFrame("Frame", nil, hud)
+  v.plate:SetAllPoints()
+  local bg = v.plate:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(Skin.BG[1], Skin.BG[2], Skin.BG[3], 0.85)
+  -- the words and buttons around the unlocked frame keep their size whatever the frame's size:
+  -- at 50 % they were too small to read or click
+  v.chrome = CreateFrame("Frame", nil, UIParent)
+  v.chrome:SetAllPoints(hud)
+  -- the outline too: a 1 px line inside a frame at 50-90 % got thinner than a pixel and was
+  -- drawn uneven or not at all
+  for _, t in ipairs(Skin.Edge(v.chrome, Skin.ACCENT, 0.9)) do
+    if t.SetSnapToPixelGrid then pcall(t.SetSnapToPixelGrid, t, true) end
+    if t.SetTexelSnappingBias then pcall(t.SetTexelSnappingBias, t, 0) end
+  end
+  v.drag = v.chrome:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  v.drag:SetPoint("BOTTOM", hud, "TOP", 0, 4)
+  v.drag:SetText(label)
+  v.sample = v.plate:CreateFontString(nil, "OVERLAY")
+  BigFont(v.sample)
+  v.sampleIcon = v.plate:CreateTexture(nil, "ARTWORK")
+  v.sampleIcon:SetSize(26, 26)
+  v.sampleIcon:SetPoint("LEFT", hud, "LEFT", 3, 0)
+  v.sampleIcon:SetTexture(Skin.LOGO)
+  -- the seconds of each band; the opacity of a cell follows "Show from", set anew by the
+  -- game on every update
+  for k = 1, #BANDS do
+    local c = {}
+    c.frame = CreateFrame("Frame", nil, root)
+    c.frame:SetAllPoints(hud)
+    -- the number (its opacity: "Show from" and enough lost) and, while it waits, a dim icon
+    -- (or a dim "...") that says "counting"
+    c.num = CreateFrame("Frame", nil, c.frame)
+    c.num:SetAllPoints(hud)
+    c.wait = CreateFrame("Frame", nil, c.frame)
+    c.wait:SetAllPoints(hud)
+    c.waitIcon = c.wait:CreateTexture(nil, "ARTWORK")
+    c.waitIcon:SetSize(26, 26)
+    c.waitIcon:SetPoint("LEFT", hud, "LEFT", 3, 0)
+    c.waitIcon:SetTexture(Skin.LOGO)
+    c.waitIcon:SetAlpha(0.55)
+    c.waitText = c.wait:CreateFontString(nil, "OVERLAY")
+    BigFont(c.waitText)
+    c.waitText:SetText("...")
+    c.waitText:SetAlpha(0.55)
+    c.icon = c.num:CreateTexture(nil, "ARTWORK")
+    c.icon:SetSize(26, 26)
+    c.icon:SetPoint("LEFT", hud, "LEFT", 3, 0)
+    c.icon:SetTexture(Skin.LOGO)
+    -- three ways to write the time, each in its own frame that the game shows or hides:
+    -- seconds (white, or red at the end), "~2:30", "~12 min"
+    c.sec = CreateFrame("Frame", nil, c.num)
+    c.sec:SetAllPoints(hud)
+    c.mss = CreateFrame("Frame", nil, c.num)
+    c.mss:SetAllPoints(hud)
+    c.mins = CreateFrame("Frame", nil, c.num)
+    c.mins:SetAllPoints(hud)
+    c.textL = c.mss:CreateFontString(nil, "OVERLAY")
+    BigFont(c.textL)
+    c.textL:SetTextColor(1, 1, 1)
+    c.textM = c.mins:CreateFontString(nil, "OVERLAY")
+    BigFont(c.textM)
+    c.textM:SetTextColor(1, 1, 1)
+    c.textN = c.sec:CreateFontString(nil, "OVERLAY")
+    BigFont(c.textN)
+    c.textN:SetTextColor(1, 1, 1)
+    c.textU = c.sec:CreateFontString(nil, "OVERLAY")
+    BigFont(c.textU)
+    c.textU:SetTextColor(1, 0.25, 0.30)
+    c.textU:SetAlpha(0)
+    if unit == "focus" then
+      -- a small word over the seconds tells the second frame from the first
+      c.tag = c.num:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+      c.tag:SetPoint("BOTTOM", hud, "TOP", 0, 1)
+      c.tag:SetText(label)
+    end
+    c.frame:Hide()
+    v.cells[k] = c
+  end
+  v.plateView = plateView
+  if not plateView then views[#views + 1] = v end
+  return v
+end
+
+-- the seconds above other enemies' nameplates: one small frame per nameplate, made when needed
+local plateViews = {} -- [nameplate token] = view
+
+local function Enabled(v)
+  if v.plateView then return db.plates and db.allPlates end
+  return v.unit == "target" or db.focus
+end
+
+local ApplyView
+function ns.Apply()
+  if not db.plates then
+    for token in pairs(plateTracks) do PlateRemoved(token) end
+  end
+  for _, v in ipairs(views) do ApplyView(v) end
+  for _, v in pairs(plateViews) do ApplyView(v) end
+  lockBtn:SetShown(not db.locked)
+  setBtn:SetShown(not db.locked)
+end
+
+-- the look of one frame (size, icon, where the texts stand)
+ApplyView = function(v)
+    local unlocked = not db.locked
+    local cfg = Cfg(v)
+    local point, x = "CENTER", 0
+    if cfg.icon then point, x = "LEFT", 34 end -- with the icon the seconds stand right of it
+    Place(v)
+    local on = Enabled(v)
+    v.hud:SetShown(on and not (v.plateView and unlocked))
+    v.hud:EnableMouse(unlocked and on)
+    v.plate:SetShown(unlocked and on)
+    v.chrome:SetShown(unlocked and on)
+    v.sampleIcon:SetShown(cfg.icon)
+    v.sample:ClearAllPoints()
+    v.sample:SetPoint(point, v.hud, point, x, 0)
+    v.sample:SetText(string.format(Fmt(L.fmtSec, cfg), 12))
+    for _, c in ipairs(v.cells) do
+      -- the seconds sit inside a track's frames, not inside the frame on screen: they get
+      -- the frame's size themselves
+      c.frame:SetScale(cfg.scale)
+      c.frame:ClearAllPoints()
+      c.frame:SetAllPoints(v.hud)
+      c.icon:SetShown(cfg.icon)
+      c.waitIcon:SetShown(cfg.icon)
+      c.waitText:SetShown(not cfg.icon)
+      c.waitText:ClearAllPoints()
+      c.waitText:SetPoint("CENTER", v.hud, "CENTER", 0, 0)
+      c.textN:ClearAllPoints()
+      c.textN:SetPoint(point, v.hud, point, x, 0)
+      c.textU:ClearAllPoints()
+      c.textU:SetAllPoints(c.textN)
+      for _, fs in ipairs({ c.textL, c.textM }) do
+        fs:ClearAllPoints()
+        fs:SetPoint(point, v.hud, point, x, 0)
+      end
+    end
+    if not on or unlocked then HideCells(v) end
+    if v.plateView then
+      v.plate:Hide()
+      v.chrome:Hide()
+      v.hud:EnableMouse(false)
+    end
+end
+
+function ns.SetLocked(locked, quiet)
+  db.locked = locked and true or false
+  ns.Apply()
+  if not quiet then Print("%s", db.locked and L.msgLocked or L.msgUnlocked) end
+  if ns.RefreshOptions then ns.RefreshOptions() end
+end
+
+function ns.ResetPosition()
+  db.point, db.focusPoint = nil, nil
+  ns.Apply()
+  Print("%s", L.msgReset)
+end
+
+-- the texts on screen after a change of language
+function ns.OnLanguageChanged()
+  for _, v in ipairs(views) do
+    v.drag:SetText(v.unit == "target" and L.hudDrag or L.hudFocus)
+    for _, c in ipairs(v.cells) do
+      if c.tag then c.tag:SetText(L.hudFocus) end
+      -- the seconds are written anew on the next update, in the new language
+    end
+  end
+  lockBtn:SetLabel(L.optLock)
+  setBtn:SetLabel(L.hudSettings)
+  ns.Apply()
+end
+
+-- frames above nameplates are reused: at most PLATES are ever made, a few of them before a fight
+local freeViews, builtPlates = {}, 0
+local PREBUILT = 8
+function ns.PlateView(token)
+  if plateViews[token] then return end
+  local v = table.remove(freeViews)
+  if not v then
+    if builtPlates >= PLATES then return end
+    builtPlates = builtPlates + 1
+    v = BuildView(token, nil, 0, nil, true)
+  end
+  v.unit, v.anchor, v.longAt = token, nil, nil
+  plateViews[token] = v
+  ApplyView(v)
+end
+function ns.PlateGone(token)
+  local v = plateViews[token]
+  if not v then return end
+  Attach(v, nil)
+  v.anchor = nil
+  v.hud:ClearAllPoints()
+  v.hud:Hide()
+  plateViews[token] = nil
+  freeViews[#freeViews + 1] = v
+end
+local function Prebuild()
+  if not (db.plates and db.allPlates) then return end
+  while builtPlates < PREBUILT do
+    builtPlates = builtPlates + 1
+    local v = BuildView("nameplate0", nil, 0, nil, true)
+    v.hud:Hide()
+    freeViews[#freeViews + 1] = v
+  end
+end
+ns.Prebuild = Prebuild
+function ns.PlateViewsBuilt() return builtPlates end
+
+local function BuildAll()
+  root = CreateFrame("Frame", nil, UIParent)
+  root:SetSize(1, 1)
+  root:SetPoint("CENTER")
+  for i = 1, SLOTS do targetSlots[i] = NewTrack("target") end
+  focusTrack = NewTrack("focus")
+  local main = BuildView("target", "point", 140, L.hudDrag)
+  BuildView("focus", "focusPoint", 100, L.hudFocus)
+  lockBtn = HudButton(main.chrome, L.optLock, function() return L.optLock end, function() return L.tipHudLock end)
+  lockBtn:SetPoint("TOPRIGHT", main.hud, "BOTTOM", -2, -5)
+  lockBtn:SetScript("OnClick", function() ns.SetLocked(true) end)
+  setBtn = HudButton(main.chrome, L.hudSettings, function() return L.hudSettings end, function() return L.tipHudSettings end)
+  setBtn:SetPoint("TOPLEFT", main.hud, "BOTTOM", 2, -5)
+  setBtn:SetScript("OnClick", function() if ns.ToggleOptions then ns.ToggleOptions(true) end end)
+  ns.views, ns.hud, ns.cells = views, main.hud, main.cells
+  ns.targetSlots, ns.focusTrack, ns.plateTracks, ns.plateViews = targetSlots, focusTrack, plateTracks, plateViews
+end
+
+------------------------------------------------------------------------
+-- update
+------------------------------------------------------------------------
+-- the cells of one band in all frames of a job, and the opacity / text the game gave, set on all
+local cs, ncs = {}, 0
+-- what a cycle works out is written at its end, all at once: the target's frame, the focus's
+-- and their nameplates then change in the same frame and always show the same seconds
+local pending, np = {}, 0
+local cycleN = 0 -- which cycle the answers belong to
+local function Later(region, method, value, view, track, hit)
+  np = np + 1
+  local p = pending[np]
+  if not p then p = {} pending[np] = p end
+  p[1], p[2], p[3], p[4], p[5], p[6] = region, method, value, view, track, hit
+end
+local function Flush()
+  local bad = false
+  for i = 1, np do
+    local p = pending[i]
+    local r, v = p[1], p[4]
+    if v then
+      -- a frame is shown only while its view still shows the count it was worked out for
+      local t = p[5]
+      if v.track == t and t.hit == p[6] then r:Show() end
+    elseif not pcall(r[p[2]], r, p[3]) then
+      bad = true
+    end
+    for k = 1, 6 do p[k] = nil end
+  end
+  np = 0
+  if bad then Broken() end
+end
+local function Alpha(field, a)
+  for i = 1, ncs do Later(cs[i][field], "SetAlpha", a) end
+  return true
+end
+local function Op(field, unit, curve)
+  local ok, colour = Percent(unit, curve)
+  if not ok or type(colour) ~= "table" then return false end
+  local okA, _, _, _, a = pcall(colour.GetRGBA, colour)
+  return okA and Alpha(field, a)
+end
+local function Text(field, text)
+  for i = 1, ncs do Later(cs[i][field], "SetText", text) end
+end
+
+-- the share of SECONDS[i] for the current T is start * fac[i]
+local fac = {}
+
+-- the seconds of one band: text, "Show from", red or white. plate: the frames above nameplates
+-- (seconds only, no "counting" sign)
+local function ShowBand(t, k, T, cfg, long, plate)
+  local b, unit = BANDS[k], t.unit
+  local start = b.start
+  local limit = cfg.limit > 0 and cfg.limit or CAP
+  if plate and limit > LONG then limit = LONG end
+  -- the seconds: points up to the first one past what can be shown
+  local upTo = math.min(limit, LONG)
+  ttdCurve:ClearPoints()
+  ttdCurve:AddPoint(0, 0)
+  for i = 1, #SECONDS do
+    if fac[i] > 0 then ttdCurve:AddPoint(start * fac[i], SECONDS[i]) end
+    if SECONDS[i] > upTo then break end
+  end
+  ttdCurve:AddPoint(1, CAP)
+  -- one answer per enemy and band in a cycle: the target's frame, the focus's and their
+  -- nameplates use the same seconds (asked again only if this frame can show more of them)
+  t.sec = t.sec or {}
+  local got = t.sec[k]
+  local seconds
+  if got and got.n == cycleN and got.up >= upTo then
+    seconds = got.s
+  else
+    local ok, s = Percent(unit, ttdCurve)
+    if not ok then return false end
+    seconds = s
+    if not got then got = {} t.sec[k] = got end
+    got.n, got.up, got.s = cycleN, upTo, s
+  end
+  local okT, text = pcall(string.format, Fmt(L.fmtSec, cfg), seconds)
+  if not okT then return false end
+  Text("textN", text)
+  Text("textU", text)
+  -- "Show from": hidden while more than the limit is left, and until the unit has lost
+  -- enough for an estimate; while it waits for that, the dim "counting" sign
+  local top = start - LostNeeded(unit, b.full, T)
+  Band(limitCurve, math.min(ShareAt(limit, T, start), top), true)
+  if not Op("num", unit, limitCurve) then return false end
+  if plate then
+    if not Alpha("wait", 0) then return false end
+  else
+    Band(waitCurve, top, false)
+    if not Op("wait", unit, waitCurve) then return false end
+  end
+  -- which text: seconds below LONG, "~2:30" up to MINUTES, "~12 min" above
+  if limit > LONG then
+    local hLong, hMin = ShareAt(LONG, T, start), ShareAt(MINUTES, T, start)
+    Band(formCurve, hLong, true)
+    if not Op("sec", unit, formCurve) then return false end
+    formCurve:ClearPoints()
+    formCurve:AddPoint(0, OFF)
+    formCurve:AddPoint(hLong, ON)
+    formCurve:AddPoint(math.min(hMin, 1), OFF)
+    if not Op("mss", unit, formCurve) then return false end
+    if limit > MINUTES then
+      Band(formCurve, hMin, false)
+      if not Op("mins", unit, formCurve) then return false end
+    elseif not Alpha("mins", 0) then
+      return false
+    end
+    -- the minutes texts change at most every 10 s: written once a second
+    if long then
+      -- "~2:30": rounded to 10 s. D = 100, 110, ... starts at D - 5 s
+      minCurve:ClearPoints()
+      tenCurve:ClearPoints()
+      minCurve:AddPoint(0, 1)
+      tenCurve:AddPoint(0, 3)
+      for D = 100, math.min(MINUTES - 10, limit + 10), 10 do
+        local h = ShareAt(D - 5, T, start)
+        minCurve:AddPoint(h, math.floor(D / 60))
+        tenCurve:AddPoint(h, (D % 60) / 10)
+      end
+      local okM, m = Percent(unit, minCurve)
+      local okD, d = Percent(unit, tenCurve)
+      if not (okM and okD) then return false end
+      local okL, txt = pcall(string.format, Fmt(L.fmtMss, cfg), m, d)
+      if not okL then return false end
+      Text("textL", txt)
+      if limit > MINUTES then
+        -- "~12 min": rounded to the minute
+        minCurve:ClearPoints()
+        minCurve:AddPoint(0, MINUTES / 60)
+        for M = MINUTES / 60 + 1, math.min(CAP / 60, math.floor(limit / 60) + 1) do
+          minCurve:AddPoint(ShareAt(M * 60 - 30, T, start), M)
+        end
+        local okN, n = Percent(unit, minCurve)
+        if not okN then return false end
+        local okT2, txt2 = pcall(string.format, Fmt(L.fmtMin, cfg), n)
+        if not okT2 then return false end
+        Text("textM", txt2)
+      end
+    end
+  elseif not (Alpha("sec", 1) and Alpha("mss", 0) and Alpha("mins", 0)) then
+    return false
+  end
+  -- "Last seconds in red": the red text below the mark, the white one above it
+  if cfg.urgent > 0 then
+    local share = ShareAt(cfg.urgent, T, start)
+    Band(urgentCurve, share, true)
+    Band(normalCurve, share, false)
+    if not (Op("textU", unit, urgentCurve) and Op("textN", unit, normalCurve)) then return false end
+  elseif not (Alpha("textU", 0) and Alpha("textN", 1)) then
+    return false
+  end
+  return true
+end
+
+-- a job: one count shown in all frames that have the same settings. The game is asked once per
+-- job, so the same enemy costs the same however many frames show it, and shows the same number
+local jobs, nJobs = {}, 0
+local collecting = false -- jobs are gathered only when a new cycle starts
+local function AddJob(v, t)
+  Attach(v, t)
+  if not collecting then return end
+  local cfg, plate = Cfg(v), v.plateView and true or false
+  for i = 1, nJobs do
+    local j = jobs[i]
+    if j.t == t and j.cfg == cfg and j.plate == plate then
+      j.n = j.n + 1
+      j.views[j.n] = v
+      return
+    end
+  end
+  nJobs = nJobs + 1
+  local j = jobs[nJobs]
+  if not j then j = { views = {} } jobs[nJobs] = j end
+  j.t, j.cfg, j.plate, j.n = t, cfg, plate, 1
+  j.views[1] = v
+end
+
+local function HideJob(j)
+  for i = 1, j.n do HideCells(j.views[i]) end
+end
+
+-- the work of one update cycle, spread over the next frames: at most WORK_MS per frame, so a
+-- big pull never stalls a frame. A new cycle starts once the last one is done, every CYCLE s
+local CYCLE, WORK_MS = 0.4, 2
+local qi = 1          -- the job being worked on
+local qk = 0          -- its last band done
+local cycleAt, forceCycle = -1, true
+local workViews = {}
+local stats = { asked = 0, failed = 0 } -- the target frame's, for /lbf check
+
+-- what a job needs before its bands: hidden, the "counting" sign, or the seconds (true)
+local function Prepare(j)
+  local t, cfg = j.t, j.cfg
+  if not Counting(t, cfg) then HideJob(j) return false end
+  -- enemies that are neither target nor focus wait for a few more hits
+  local own = j.plate and t ~= chosen.target and t ~= chosen.focus
+  if not Ready(t, own) then
+    if j.plate then HideJob(j) return false end
+    -- a few hits or seconds still missing: only the "counting" sign
+    for i = 1, j.n do
+      for _, c in ipairs(j.views[i].cells) do c.num:SetAlpha(0) c.wait:SetAlpha(1) c.frame:Show() end
+    end
+    return false
+  end
+  local now = GetTime()
+  j.long = false
+  for i = 1, j.n do
+    local v = j.views[i]
+    if now - (v.longAt or 0) >= 1 then j.long = true end
+    if v == views[1] then j.isTarget = true end
+  end
+  if j.long then for i = 1, j.n do j.views[i].longAt = now end end
+  t.asked = t.asked + 1
+  if j.isTarget then stats.asked = stats.asked + 1 end
+  j.hit = t.hit -- the count this job is for; a count that ends or starts anew meanwhile is skipped
+  return true
+end
+
+-- the seconds of the job's bands, from band `from` on, until the time of this frame is used up
+local function Work(clock, t0)
+  while qi <= nJobs do
+    local j = jobs[qi]
+    local t = j.t
+    -- only frames that still show this count (the target may have changed meanwhile), and only
+    -- while the count is the one the job was made for
+    ncs = 0
+    if t.hit and t.hit == j.hit and t.hits >= 2 then
+      for i = 1, j.n do
+        if j.views[i].track == t then ncs = ncs + 1 cs[ncs] = j.views[i] end
+      end
+    end
+    if ncs > 0 and qk == 0 then
+      -- the first hit already took its share of health but no time: count one average gap
+      -- between hits before it
+      local now = GetTime()
+      local gap = (t.lastHit - t.hit) / (t.hits - 1)
+      local T = now - t.hit + gap
+      local unit = t.unit
+      if not Grouped() then
+        -- solo: hits come slowly and the health only moves on a hit, so count from the last
+        -- hit and go on counting down between hits (instead of going up until the next one)
+        local u = now - t.lastHit
+        j.T, j.shift = T - u, u - gap / 2
+      elseif not Boss(unit) then
+        -- group trash: the first seconds of a pull (the tank alone) say too little
+        j.T, j.shift = math.max(T - TRASH_EARLY, 0.6 * T), 0
+      else
+        j.T, j.shift = T, 0
+      end
+      shift = j.shift
+      for i = 1, #SECONDS do
+        local x = math.max(SECONDS[i] + shift, 0)
+        fac[i] = x / (x + j.T)
+      end
+    end
+    local bands = t.bands
+    local failed = false
+    if ncs > 0 then
+      local vs = workViews
+      for i = 1, ncs do vs[i] = cs[i] end
+      while qk < #bands do
+        qk = qk + 1
+        local k = bands[qk]
+        for i = 1, ncs do cs[i] = vs[i].cells[k] end
+        shift = j.shift or 0
+        if not ShowBand(t, k, j.T, j.cfg, j.long, j.plate) then failed = true break end
+        if clock and qk < #bands and clock() - t0 > WORK_MS then
+          return false -- go on in the next frame
+        end
+      end
+      if failed then
+        t.failed = t.failed + 1
+        if j.isTarget then stats.failed = stats.failed + 1 end
+        for i = 1, ncs do HideCells(vs[i]) end
+        Broken()
+      else
+        for i = 1, ncs do
+          for _, c in ipairs(vs[i].cells) do Later(c.frame, "Show", nil, vs[i], t, j.hit) end
+        end
+      end
+    end
+    qi, qk = qi + 1, 0
+  end
+  return true
+end
+
+local plateTurn = 0
+local PLATES_PER_TICK = 2
+local list = {}
+local function Update()
+  ForgetEvaded()
+  Resolve()
+  local now = GetTime()
+  local cycle = ns.CYCLE or CYCLE
+  collecting = qi > nJobs and (forceCycle or cycle <= 0 or now - cycleAt >= cycle)
+  if forceCycle and not collecting then
+    -- a new target or focus: the cycle running is dropped, its numbers would come late
+    qi, qk, collecting = nJobs + 1, 0, true
+  end
+  if collecting then
+    nJobs, qi, qk, cycleAt, forceCycle = 0, 1, 0, now, false
+    np = 0 -- a cycle dropped half way writes nothing
+    cycleN = cycleN + 1
+  end
+  -- target and focus: each in its own frame
+  for _, v in ipairs(views) do
+    local t = nil
+    if db.locked and Enabled(v) and Hostile(v.unit) then t = TrackFor(v.unit) end
+    if t and not Counting(t, Cfg(v)) then t = nil end
+    if t then AddJob(v, t) else Attach(v, nil) HideCells(v) end
+  end
+  -- the seconds above nameplates. The target's and the focus's on every update (the same
+  -- number as their frames at all times); the others, to keep a big pull cheap, at most
+  -- PLATES_PER_TICK per update in turn, keeping their last numbers meanwhile. Enemies that died,
+  -- went away or have not been hit for a while show nothing, at once
+  local n = 0
+  for token, v in pairs(plateViews) do
+    local t = plateTracks[token] and TrackFor(token)
+    local f = t and db.locked and Enabled(v) and PlateFrame(token)
+    if not f or not Counting(t, Cfg(v)) then
+      Attach(v, nil)
+    else
+      if f ~= v.anchor then Place(v) end
+      if t == chosen.target or t == chosen.focus then
+        AddJob(v, t)
+      elseif now - (t.lastHit or 0) > IDLE_PLATE then
+        Attach(v, nil)
+      else
+        n = n + 1
+        list[n] = token
+      end
+    end
+  end
+  for i = n + 1, #list do list[i] = nil end
+  table.sort(list)
+  if collecting then
+    for _ = 1, math.min(n, PLATES_PER_TICK) do
+      plateTurn = plateTurn % n + 1
+      local token = list[plateTurn]
+      AddJob(plateViews[token], TrackFor(token))
+    end
+    -- the cheap part at once; jobs with seconds to work out stay in the list for Work
+    local m = 0
+    for i = 1, nJobs do
+      local j = jobs[i]
+      if Prepare(j) then
+        m = m + 1
+        jobs[i], jobs[m] = jobs[m], j
+      end
+    end
+    nJobs = m
+  end
+  local shown = 0
+  for _, v in pairs(plateViews) do if v.track then shown = shown + 1 end end
+  if shown > plateStat.shown then plateStat.shown = shown end
+  ns.platesShown = shown
+end
+ns.Update = Update
+ns.ForceCycle = function() forceCycle = true end
+
+------------------------------------------------------------------------
+-- what the game answered (for bug reports): /lbf check
+------------------------------------------------------------------------
+local function Yn(v) if v == true then return "y" elseif v == false then return "n" end return "?" end
+
+-- for /lbf check: hits on the target per 3 s in boss fights (does the hit rate show the group
+-- arriving, adds, phases?); at most 3 minutes per line
+local rate = { n = 0, at = nil, hits = 0, list = {} }
+local function RateStep()
+  local now = GetTime()
+  local t = cur
+  if not (inCombat and t and t.hit and (encounter or Boss("target"))) then rate.at = nil return end
+  if not rate.at or rate.track ~= t then rate.at, rate.track, rate.hits = now, t, t.hits return end
+  if now - rate.at >= 3 and #rate.list < 60 then
+    rate.list[#rate.list + 1] = t.hits - rate.hits
+    rate.at, rate.hits = now, t.hits
+  end
+end
+ns.RateStep = RateStep
+ns.InCombat = function() return inCombat end
+
+-- false only when the game says its enemy nameplates are off
+function ns.EnemyPlatesOff()
+  local get = (C_CVar and C_CVar.GetCVarBool) or GetCVarBool
+  if type(get) ~= "function" then return false end
+  local ok, on = pcall(get, "nameplateShowEnemies")
+  return ok and on == false
+end
+
+local function CheckLine(why)
+  local parts = { date("%H:%M:%S"), why, "enc=" .. tostring(encounter or "-") }
+  local function add(name, t)
+    parts[#parts + 1] = string.format("%s[hits=%d asked=%d failed=%d]", name, t.maxHits, t.asked, t.failed)
+    t.maxHits, t.asked, t.failed = 0, 0, 0
+  end
+  local best = targetSlots[1]
+  for _, t in ipairs(targetSlots) do if t.maxHits > best.maxHits then best = t end end
+  best.asked, best.failed = stats.asked, stats.failed
+  stats.asked, stats.failed = 0, 0
+  add("target", best)
+  for _, t in ipairs(targetSlots) do t.maxHits, t.asked, t.failed = 0, 0, 0 end
+  add("focus", focusTrack)
+  -- nameplates: how many enemies were followed, hits on them, did the game say which is the target
+  parts[#parts + 1] = string.format("plates[seen=%d hits=%d target y=%d n=%d ?=%d frame=%s shown=%d kept=%d reset=%d]",
+    plateStat.seen, plateStat.hits, plateStat.yes, plateStat.no, plateStat.unknown, TargetPlateFrame() and "y" or "n",
+    plateStat.shown, plateStat.kept, plateStat.reset)
+  if cost.n > 0 then
+    parts[#parts + 1] = string.format("ms[avg=%.2f max=%.2f n=%d]", cost.sum / cost.n, cost.max, cost.n)
+  end
+  cost.n, cost.sum, cost.max = 0, 0, 0
+  if errs.n > 0 then
+    parts[#parts + 1] = string.format("err[n=%d at=%s]", errs.n, errs.last or "?")
+    errs.n, errs.last = 0, nil
+  end
+  for k in pairs(plateStat) do plateStat[k] = 0 end
+  parts[#parts + 1] = string.format("same[y=%d n=%d ?=%d]", same.yes, same.no, same.unknown)
+  same.yes, same.no, same.unknown = 0, 0, 0
+  -- did the game say whether a unit was already fighting when its count began?
+  parts[#parts + 1] = string.format("fighting[y=%d n=%d ?=%d]", fights.yes, fights.no, fights.unknown)
+  fights.yes, fights.no, fights.unknown = 0, 0, 0
+  local n = Plain(GetNumGroupMembers)
+  parts[#parts + 1] = string.format("now[focus=%s guid=%s group=%s]", Yn(Bool(UnitExists, "focus")),
+    type(Plain(UnitGUID, "target")) == "string" and "plain" or "hidden", tostring(n or "?"))
+  if #rate.list > 0 then
+    parts[#parts + 1] = "rate3s[" .. table.concat(rate.list, " ") .. "]"
+    rate.list, rate.at = {}, nil
+  end
+  local list = db.checks
+  list[#list + 1] = table.concat(parts, " ")
+  while #list > 30 do table.remove(list, 1) end
+end
+ns.CheckLine = CheckLine
+
+------------------------------------------------------------------------
+-- events
+------------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+local acc = 0
+local ready = false
+ev:SetScript("OnUpdate", function(_, elapsed)
+  if not ready then return end
+  acc = acc + elapsed
+  local clock = type(debugprofilestop) == "function" and debugprofilestop or nil
+  local t0 = clock and clock()
+  -- an error in here hides the seconds: no number is better than a wrong one
+  local ok, err = true, nil
+  if acc >= TICK then
+    acc = 0
+    ok, err = pcall(Update)
+    pcall(RateStep)
+  end
+  if ok and qi <= nJobs then
+    ok, err = pcall(Work, clock, t0)
+    if ok and err then ok, err = pcall(Flush) end
+  end
+  if not ok then
+    if ns.selfTestNote then ns.selfTestNote(tostring(err)) end
+    -- for /lbf check: where it went wrong (file and line only)
+    errs.n = errs.n + 1
+    errs.last = tostring(err):match("([%w_]+%.lua:%d+)") or "?"
+  end
+  if t0 and inCombat then
+    local ms = clock() - t0
+    if ms > 0.05 then
+      cost.n, cost.sum = cost.n + 1, cost.sum + ms
+      if ms > cost.max then cost.max = ms end
+    end
+  end
+  if acc ~= 0 and ok then return end
+  -- test builds: a screenshot every 10 s in a boss fight or with seconds on 2+ nameplates
+  if db.shots and inCombat and (encounter or (ns.platesShown or 0) >= 2) and type(Screenshot) == "function" then
+    local now = GetTime()
+    if now - (ns.lastShot or 0) >= 10 and (ns.shotCount or 0) < 60 then
+      ns.lastShot, ns.shotCount = now, (ns.shotCount or 0) + 1
+      pcall(Screenshot)
+    end
+  end
+  if not ok then
+    for _, v in ipairs(views) do HideCells(v) end
+    for _, v in pairs(plateViews) do HideCells(v) end
+    Broken(tostring(err))
+  end
+end)
+
+-- hits: one listener per followed unit, so each track counts the hits on its own unit
+local function Listen(unit, onHit)
+  local f = CreateFrame("Frame")
+  f:SetScript("OnEvent", function(_, _, u, action)
+    if ready and u == unit and not IsSecret(action) and action == "WOUND" then onHit() end
+  end)
+  if not pcall(f.RegisterUnitEvent, f, "UNIT_COMBAT", unit) then pcall(f.RegisterEvent, f, "UNIT_COMBAT") end
+end
+
+local function OnEvent(_, event, a1)
+  if event == "ADDON_LOADED" then
+    if a1 ~= ADDON then return end
+    InitDB()
+    -- once: where the addon is and how to reach it (the seconds only show in a fight)
+    if not db.welcomed then
+      db.welcomed = true
+      Print("%s", L.msgWelcome)
+    end
+    BuildAll()
+    ready = InitCurves()
+    if not ready then Broken() end
+    ns.Apply()
+    -- a count kept while the nameplate is away goes on with the target's or focus's own hits
+    Listen("target", function()
+      Hit(cur)
+      local o = platesOf.target
+      if o and o.orphan and o ~= cur then Hit(o) end
+    end)
+    Listen("focus", function()
+      Hit(focusTrack)
+      local o = platesOf.focus
+      if o and o.orphan and o ~= focusTrack and o ~= platesOf.target then Hit(o) end
+    end)
+    -- hits on enemies with a nameplate
+    local pf = CreateFrame("Frame")
+    pf:SetScript("OnEvent", function(_, _, u, action)
+      if ready and db.plates and type(u) == "string" and u:find("^nameplate%d") and not IsSecret(action)
+          and action == "WOUND" then PlateHit(u) end
+    end)
+    pcall(pf.RegisterEvent, pf, "UNIT_COMBAT")
+    if ns.InitOptions then ns.InitOptions() end
+  elseif not ready then
+    return
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    inCombat = true
+    if ns.RefreshOptions then ns.RefreshOptions() end
+    -- a fight never starts with the frames unlocked under the cursor
+    if not db.locked then ns.SetLocked(true, true) end
+    if not cur then TargetChanged() end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    inCombat = false
+    if ns.RefreshOptions then ns.RefreshOptions() end
+    CheckLine("fight")
+    FightEnded()
+    if not cur then TargetChanged() end
+    Prebuild()
+  elseif event == "PLAYER_TARGET_CHANGED" then
+    DropOrphan("target")
+    TargetChanged()
+    forceCycle = true
+    FindPlates()
+    if views[1] then Place(views[1]) end
+    if views[2] then Place(views[2]) end
+  elseif event == "NAME_PLATE_UNIT_ADDED" then
+    PlateAdded(a1)
+    FindPlates()
+  elseif event == "NAME_PLATE_UNIT_REMOVED" then
+    PlateRemoved(a1)
+  elseif event == "PLAYER_FOCUS_CHANGED" then
+    DropOrphan("focus")
+    FocusChanged()
+    forceCycle = true
+    FindPlates()
+  elseif event == "ENCOUNTER_START" then
+    encounter = Plain(function() return a1 end) or 0
+  elseif event == "ENCOUNTER_END" then
+    CheckLine("boss")
+    encounter = nil
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    inCombat = Bool(InCombatLockdown) == true
+    if inCombat and not db.locked then ns.SetLocked(true, true) end
+    ForgetAll()
+    TargetChanged()
+    if not inCombat then Prebuild() end
+  end
+end
+ev:SetScript("OnEvent", OnEvent)
+for _, e in ipairs({ "ADDON_LOADED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED",
+                     "PLAYER_FOCUS_CHANGED", "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_ENTERING_WORLD",
+                     "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
+  pcall(ev.RegisterEvent, ev, e)
+end
+
+------------------------------------------------------------------------
+-- commands and the addon menu at the minimap
+------------------------------------------------------------------------
+SLASH_LASTBREATHFOREVER1 = "/lbf"
+SLASH_LASTBREATHFOREVER2 = "/lastbreath"
+SlashCmdList.LASTBREATHFOREVER = function(msg)
+  msg = string.lower((msg or ""):match("^%s*(.-)%s*$"))
+  if msg == "lock" then
+    ns.SetLocked(true)
+  elseif msg == "unlock" then
+    if inCombat then Print("%s", L.msgNoCombat) else ns.SetLocked(false) end
+  elseif msg == "reset" then
+    ns.ResetPosition()
+  elseif msg == "shots" then
+    -- test builds only, not in the help: screenshots during fights
+    db.shots = not db.shots or nil
+    ns.shotCount = 0
+    Print("screenshots %s (every 10 s: bosses, 2+ nameplates with seconds; at most 60)", db.shots and "ON" or "off")
+  elseif msg == "selftest" or msg == "selftest stop" then
+    if ns.SelfTest then ns.SelfTest(msg == "selftest stop") end
+  elseif msg == "check" then
+    Print("v%s, %d lines:", ns.VERSION_TEXT, #db.checks)
+    for i = math.max(1, #db.checks - 7), #db.checks do DEFAULT_CHAT_FRAME:AddMessage(db.checks[i]) end
+    BugLink()
+  elseif msg == "help" or msg == "?" then
+    for _, k in ipairs({ "help1", "help2", "help3", "help4", "help5", "help6" }) do Print("%s", L[k]) end
+    BugLink()
+  elseif ns.ToggleOptions then
+    ns.ToggleOptions()
+  end
+end
+
+function LastBreathForever_OnCompartmentClick()
+  if ns.ToggleOptions then ns.ToggleOptions() end
+end
+
+function LastBreathForever_OnCompartmentEnter(_, frame)
+  GameTooltip:SetOwner(frame or UIParent, "ANCHOR_LEFT")
+  GameTooltip:AddDoubleLine("Last Breath Forever", "v" .. ns.VERSION_TEXT, 0.84, 0.31, 0.94, 1, 0.82, 0)
+  GameTooltip:AddDoubleLine(L.cmpLeft, L.cmpSettings, 1, 0.82, 0, 1, 1, 1)
+  GameTooltip:Show()
+end
+
+function LastBreathForever_OnCompartmentLeave()
+  GameTooltip:Hide()
+end

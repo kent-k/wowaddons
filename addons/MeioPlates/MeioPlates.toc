@@ -1,0 +1,32 @@
+## Interface: 16001
+## Title: 이름표 남은 공격 |cffaaaaaa(MeioPlates)|r
+## Notes: 적 이름표에 몇 번 더 때려야 죽는지(xN), 내 도트가 끝낼 적엔 kill. 남이 만든 애드온(MeioNeiz, MIT)을 그대로 넣음. 게임에서 /meioplates
+## X-Usage-1: 설치하면 바로 켜집니다. 적 이름표 체력바 끝에서 '오는 중인 내 피해'를 띠로 덜어 보여 줍니다
+## X-Usage-2: 옆의 xN = 몇 번 더 때려야 죽는지 (마법봉·자동 사격·근접·주 주문), kill = 걸어 둔 도트로 죽음
+## X-Usage-3: 적에 마우스를 올리면 툴팁에 내 공격별 횟수, Shift 를 누르면 도트별 피해
+## X-Usage-4: /meioplates — 설정 (Esc > 설정 > 애드온 > MeioNameplates). 화면 글자는 영어
+## X-Usage-5: 남이 만든 애드온입니다 (MeioNeiz, MIT)
+## X-Since: 0.9.17
+## X-Vendor: MeioNeiz/MeioPlates v1.2.0 (MIT) — tools/vendor/vendor.py
+## Category: Meio
+## IconTexture: Interface\Icons\Ability_DualWield
+## AddonCompartmentFunc: MeioPlates_OnAddonCompartmentClick
+## Version: 1.2.0
+## Author: MeioNeiz
+## X-Website: https://github.com/MeioNeiz/MeioPlates
+## X-License: MIT
+## X-Curse-Project-ID: 1824064
+## X-Wago-ID: O67b0YN3
+## SavedVariables: MeioPlatesDB
+## SavedVariablesPerCharacter: MeioPlatesCharDB
+## OptionalDeps: TidyPlates_ThreatPlates, Plater, Platynator, DoesItDie, MeioShards, MeioDPS
+
+Spells.lua
+Base.lua
+FromBase.lua
+MeioPlates.lua
+OwnParts.lua
+Own.lua
+Target.lua
+Settings.lua
+Probe.lua

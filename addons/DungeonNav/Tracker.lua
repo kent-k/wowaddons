@@ -474,12 +474,15 @@ function ns.BossLines()
         if killed then done = done + 1 end
       end
       local mark = killed and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t|cff44ff44" or (b[7] and "|cff888888   " or "|cffffffff   ")
-      L[#L + 1] = mark .. (#L + 1) .. ". " .. b[5] .. (b[7] and " (선택)" or "") .. "|r"
+      local split = killed and ns.RunSplit and ns.RunSplit(iid, b[5])
+      L[#L + 1] = mark .. (#L + 1) .. ". " .. b[5] .. (b[7] and " (선택)" or "") .. "|r" .. (split and (" |cffaaaaaa" .. split .. "|r") or "")
     end
   end
   local head = ("|cffffd100우두머리 %d/%d|r"):format(done, total)
   if #g.wings > 1 and wingName then head = head .. " |cffaaaaaa" .. wingName .. "|r" end
-  table.insert(L, 1, head)
+  local run = ns.RunLines and ns.RunLines(iid) or {}
+  for i = #run, 1, -1 do table.insert(L, 1, run[i]) end
+  table.insert(L, #run + 1, head)
   return L
 end
 
@@ -563,6 +566,7 @@ local function entered(iid, isReload)
   if not iid then return end
   local k = ns.DB().kills and ns.DB().kills[iid]
   if k and not isReload and time() - (k.t or 0) > KILL_KEEP then ns.DB().kills[iid] = nil end
+  if ns.RunEnter then ns.RunEnter(iid, isReload) end
   local g = guide(iid)
   -- 입구가 하나면 들어오자마자 입구에 점. 입구가 둘인 던전(마라우돈·스트라솔름)은 어느 문인지 몰라서
   -- 방 이름이나 우두머리가 알려 줄 때까지 찍지 않는다
@@ -612,15 +616,20 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     local b = bossByEncounter(g, enc)
     if event == "ENCOUNTER_START" then
       -- 잡은 우두머리와 또 싸운다 = 인던이 새로 만들어졌다 → 체크를 지운다
-      if b and isKilled(state.iid, b) then db.kills[state.iid] = nil end
+      if b and isKilled(state.iid, b) then
+        db.kills[state.iid] = nil
+        if ns.RunReset then ns.RunReset(state.iid) end
+      end
       if b and b[2] then setDot(b[2], b[3], b[4], "보스 전투") end
     elseif event == "BOSS_KILL" or (event == "ENCOUNTER_END" and safe(a5) == 1) then
       if enc then
+        local already = b and isKilled(state.iid, b)     -- ENCOUNTER_END 와 BOSS_KILL 이 둘 다 온다: 한 번만
         local k = kills(state.iid)
         k.t = time()
         k.ids[enc] = true
         if b then for _, e in ipairs(b[6]) do k.ids[e] = true end end
         if b and b[2] then setDot(b[2], b[3], b[4], "보스 자리") end
+        if b and not already and ns.RunBossKilled then ns.RunBossKilled(state.iid, b) end
       end
     end
     refresh()

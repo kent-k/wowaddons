@@ -10,7 +10,7 @@ local OK, NG, DIM, KEY = "|cff44ff44", "|cffff5555", "|cffaaaaaa", "|cffffff00"
 local MAP_W, MAP_H = 1002, 668      -- 지도 그림 중 실제로 보이는 영역 (타일 4x3 = 1024x768 중)
 local MIN_W, MAX_W = 300, 1400
 local DEFAULTS = { width = 640, alpha = 1, autoOpen = true, lastFloor = {}, pins = {}, welcomed = false, questPanel = true,
-  showRoom = true, showBosses = true, showRoute = true, showParty = true, precise = true, followFloor = true, kills = {} }
+  showRoom = true, showBosses = true, showRoute = true, showParty = true, precise = true, showRun = true, followFloor = true, kills = {} }
 
 local db                             -- DungeonNavDB
 local current, floorIdx              -- 지금 보여 주는 던전 ID / 층 번호
@@ -610,6 +610,7 @@ local function showHelp()
     "  " .. KEY .. "/던전 초기화|r     창 위치/크기/투명도 되돌리기",
     "  " .. KEY .. "/던전 보스초기화|r 우두머리 체크 지우기",
     "  " .. KEY .. "/던전 동선|r · " .. KEY .. "/던전 보스|r · " .. KEY .. "/던전 방|r · " .. KEY .. "/던전 따라가기|r  추천 동선 / 우두머리 / 지금 방 / 내 위치 층 따라가기 켜고 끄기",
+    "  " .. KEY .. "/던전 기록|r       이번 판 기록(진행 시간·보스 구간·경험치) 켜고 끄기",
     "  " .. KEY .. "/던전 정밀|r       정밀 위치 켜고 끄기 (다른 것을 추적해서 멈췄을 때 다시 켜기)",
     "  " .. KEY .. "/던전 파티|r       파티원 위치(그 사람도 던전 네비나 Forever Dungeon Routes 를 쓸 때) 켜고 끄기",
     "  " .. KEY .. "/던전 도움말|r     이 안내",
@@ -662,6 +663,10 @@ local function slash(msg)
     db.showBosses = not db.showBosses
     say("우두머리 표시·목록: " .. (db.showBosses and OK .. "켜짐|r" or NG .. "꺼짐|r"))
     if ns.OnView then ns.OnView() end
+    if ns.RefreshSide then ns.RefreshSide() end
+  elseif lower == "기록" or lower == "run" then
+    db.showRun = not db.showRun
+    say("이번 판 기록(시간·경험치): " .. (db.showRun and OK .. "켜짐|r" or NG .. "꺼짐|r"))
     if ns.RefreshSide then ns.RefreshSide() end
   elseif lower == "정밀" or lower == "precise" then
     if db.precise == false or (ns.Locator and ns.Locator.held) then

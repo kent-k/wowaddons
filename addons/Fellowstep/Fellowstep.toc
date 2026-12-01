@@ -1,0 +1,35 @@
+## Interface: 16001
+## Title: 파티 퀘스트 진행 |cffaaaaaa(Fellowstep)|r
+## Notes: 파티원이 각 퀘스트 연계에서 어디쯤인지, 같이 다니며 퀘스트 맞추기. 파티원도 깔아야 보임. 남이 만든 애드온(JTensai, MIT). 게임에서 /fs
+## X-Usage-1: 파티원도 이 애드온을 깔아야 서로 보입니다 (여러 PC 에서 같이 할 때 좋음)
+## X-Usage-2: /fs — 창: 파티가 하는 퀘스트 연계를 지역별로, 사람마다 진행 막대. 연계를 누르면 나무 모양으로
+## X-Usage-3: /fs together — '같이 다니기': 나만 있거나 남만 있는 퀘스트, 먼저 완료할 수 있는 사람, 멀리 떨어진 사람을 작은 창에
+## X-Usage-4: /fs settings — 설정, /fs test — 가짜 파티원으로 미리 보기. 화면 글자는 영어
+## X-Usage-5: 퀘스트 연계 정보는 함께 깔리는 QuestieDB 에서 가져옵니다. 남이 만든 애드온입니다 (JTensai, MIT)
+## X-Since: 0.9.17
+## X-Vendor: JTensai/Fellowstep v0.6.0 (MIT) — tools/vendor/vendor.py
+## Author: Jordan
+## Version: 0.6.0
+## Category: Quests
+## OptionalDeps: QuestieDB
+## SavedVariables: FellowstepDB
+## SavedVariablesPerCharacter: FellowstepCharDB
+## AddonCompartmentFunc: Fellowstep_OnAddonCompartmentClick
+## IconTexture: Interface\AddOns\Fellowstep\Media\Icon64
+## X-Curse-Project-ID: 1788588
+
+Core.lua
+Log.lua
+Comm.lua
+Party.lua
+QuestLines.lua
+GrailData.lua
+Chains.lua
+TestMode.lua
+Widgets.lua
+QuestText.lua
+Together.lua
+Matrix.lua
+Settings.lua
+Minimap.lua
+Tracker.lua

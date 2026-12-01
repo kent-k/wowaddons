@@ -1,0 +1,19 @@
+package-as: Fellowstep
+
+required-dependencies:
+  - questiedb
+
+optional-dependencies:
+  - grail
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - README.md
+  - .gitignore
+  - .pkgmeta
+  - .github
+  - VERSION
+  - _old

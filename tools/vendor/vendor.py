@@ -1,0 +1,168 @@
+"""남이 만든 오픈소스 애드온(MIT·GPL)을 우리 배포에 넣는다: 정해진 릴리스를 받아 addons/<이름>/ 에 복사하고,
+애드온 도우미 목록용 한국어 제목·설명·사용법·X-Since 와 출처를 toc 에 넣는다. 원작자 라이선스 파일은 그대로 둔다.
+
+  python -I tools/vendor/vendor.py            모두 다시 받기 (태그를 바꾼 뒤 실행하면 업데이트)
+  python -I tools/vendor/vendor.py Fellowstep 하나만
+
+받은 코드는 실행하지 않고 파일만 복사한다.
+"""
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+VENDORS = [
+    {
+        "name": "LastBreathForever", "repo": "KesaObscura/LastBreathForever", "tag": "v0.2.6", "license": "MIT",
+        "title": "남은 생존 시간 |cffaaaaaa(LastBreathForever)|r",
+        "notes": "대상·주시 대상·이름표 옆에 적이 죽기까지 남은 초. 남이 만든 애드온(KesaObscura, MIT)을 그대로 넣음. 게임에서 /lbf",
+        "usage": [
+            "설치하면 바로 켜집니다. 전투 중 대상 옆과 적 이름표 옆에 '~12초' 처럼 죽기까지 남은 시간이 나옵니다",
+            "체력이 빠지는 속도로 계산합니다. 처음 몇 초는 숫자 대신 흐린 아이콘(세는 중)",
+            "/lbf — 설정 창 (대상·주시 대상·이름표 따로), /lbf unlock — 위치 옮기기, /lbf reset — 가운데로",
+            "남이 만든 애드온입니다 (KesaObscura, MIT). 한국어 지원",
+        ],
+        "keep": ["LastBreathForever.toc", "Locale.lua", "Skin.lua", "Core.lua", "Options.lua", "SelfTest.lua", "LICENSE", "media"],
+    },
+    {
+        "name": "MeioPlates", "repo": "MeioNeiz/MeioPlates", "tag": "v1.2.0", "license": "MIT", "sub": "addons/MeioPlates",
+        "title": "이름표 남은 공격 |cffaaaaaa(MeioPlates)|r",
+        "notes": "적 이름표에 몇 번 더 때려야 죽는지(xN), 내 도트가 끝낼 적엔 kill. 남이 만든 애드온(MeioNeiz, MIT)을 그대로 넣음. 게임에서 /meioplates",
+        "usage": [
+            "설치하면 바로 켜집니다. 적 이름표 체력바 끝에서 '오는 중인 내 피해'를 띠로 덜어 보여 줍니다",
+            "옆의 xN = 몇 번 더 때려야 죽는지 (마법봉·자동 사격·근접·주 주문), kill = 걸어 둔 도트로 죽음",
+            "적에 마우스를 올리면 툴팁에 내 공격별 횟수, Shift 를 누르면 도트별 피해",
+            "/meioplates — 설정 (Esc > 설정 > 애드온 > MeioNameplates). 화면 글자는 영어",
+            "남이 만든 애드온입니다 (MeioNeiz, MIT)",
+        ],
+    },
+    {
+        "name": "Fellowstep", "repo": "JTensai/Fellowstep", "tag": "v0.6.0", "license": "MIT",
+        "title": "파티 퀘스트 진행 |cffaaaaaa(Fellowstep)|r",
+        "notes": "파티원이 각 퀘스트 연계에서 어디쯤인지, 같이 다니며 퀘스트 맞추기. 파티원도 깔아야 보임. 남이 만든 애드온(JTensai, MIT). 게임에서 /fs",
+        "usage": [
+            "파티원도 이 애드온을 깔아야 서로 보입니다 (여러 PC 에서 같이 할 때 좋음)",
+            "/fs — 창: 파티가 하는 퀘스트 연계를 지역별로, 사람마다 진행 막대. 연계를 누르면 나무 모양으로",
+            "/fs together — '같이 다니기': 나만 있거나 남만 있는 퀘스트, 먼저 완료할 수 있는 사람, 멀리 떨어진 사람을 작은 창에",
+            "/fs settings — 설정, /fs test — 가짜 파티원으로 미리 보기. 화면 글자는 영어",
+            "퀘스트 연계 정보는 함께 깔리는 QuestieDB 에서 가져옵니다. 남이 만든 애드온입니다 (JTensai, MIT)",
+        ],
+        "drop": ["Fellowstep_Mainline.toc"],
+    },
+    {
+        "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip",
+        "tag": "v1.1.7", "license": "GPL-3.0", "raw": True,     # 릴리스 압축 파일은 이미 배포본: 통째로
+        "title": "퀘스트 데이터 |cffaaaaaa(QuestieDB)|r",
+        "notes": "파티 퀘스트 진행(Fellowstep)이 쓰는 포에버 퀘스트·NPC 데이터. 화면은 없음. Questie 팀(GPLv3)의 것을 그대로 넣음",
+        "usage": [
+            "화면이 없는 데이터 애드온입니다. 파티 퀘스트 진행(Fellowstep)이 퀘스트 연계를 알려고 씁니다",
+            "Questie 팀이 만든 것입니다 (GPLv3). 퀘스트 비서도 같은 데이터를 씁니다",
+        ],
+    },
+]
+
+SKIP_DIRS = {".git", ".github", "tests", "test", "docs", "tools", "gen", "emulator", "generator", "support"}
+SKIP_EXT = {".md", ".py", ".sh", ".ps1", ".cmd", ".json", ".yml", ".yaml", ".png", ".jpg"}
+
+
+def fetch_git(repo, tag, dest):
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", tag, "https://github.com/%s.git" % repo, dest], check=True)
+
+
+def fetch_zip(url, dest):
+    data = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "addon-vendor"})).read()
+    zipfile.ZipFile(io.BytesIO(data)).extractall(dest)
+
+
+def copy_addon(src, out, v):
+    if v.get("raw"):
+        shutil.copytree(src, out)
+        return
+    keep = v.get("keep")
+    drop = set(v.get("drop", []))
+    for dirpath, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+        rel = os.path.relpath(dirpath, src)
+        for fn in files:
+            relf = os.path.normpath(os.path.join(rel, fn))
+            top = relf.split(os.sep)[0]
+            if keep and top not in keep:
+                continue
+            if fn in drop:
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            is_license = fn.upper().startswith("LICENSE") or fn.lower().startswith("gpl")
+            if ext in SKIP_EXT and not is_license and not (ext == ".png" and "media" in relf.split(os.sep)):
+                continue
+            os.makedirs(os.path.join(out, rel), exist_ok=True)
+            shutil.copy2(os.path.join(dirpath, fn), os.path.join(out, relf))
+
+
+def patch_toc(path, v):
+    text = open(path, encoding="utf-8-sig").read().replace("\r\n", "\n")
+    text = text.replace("@project-version@", v["tag"].lstrip("v"))     # 우리 빌드가 우리 버전을 새기지 않게
+    lines = [l for l in text.split("\n") if not re.match(r"## (Title|Notes|X-Usage-\d+|X-Since|X-Vendor|X-Dev)\s*:", l)]
+    head = ["## Title: " + v["title"], "## Notes: " + v["notes"]]
+    head += ["## X-Usage-%d: %s" % (i + 1, u) for i, u in enumerate(v["usage"])]
+    head += ["## X-Since: " + SINCE,
+             "## X-Vendor: %s %s (%s) — tools/vendor/vendor.py" % (v.get("repo") or v.get("zip"), v["tag"], v["license"])]
+    i = next((k for k, l in enumerate(lines) if l.startswith("## Interface")), -1) + 1
+    lines[i:i] = head
+    open(path, "w", encoding="utf-8", newline="\n").write("\n".join(lines))
+
+
+SINCE = "0.9.17"
+
+
+def vendor(v):
+    name = v["name"]
+    out = os.path.join(ROOT, "addons", name)
+    with tempfile.TemporaryDirectory() as tmp:
+        if v.get("zip"):
+            fetch_zip(v["zip"], tmp)
+            src = os.path.join(tmp, name)
+        else:
+            fetch_git(v["repo"], v["tag"], os.path.join(tmp, "src"))
+            src = os.path.join(tmp, "src", v.get("sub", ""))
+        if os.path.isdir(out):
+            shutil.rmtree(out)
+        copy_addon(src, out, v)
+    # 폴더 이름 = toc 이름 (애드온 도우미 빌드 규칙). 포에버용 toc(_Forever)만 있으면 복사해 둔다
+    main = os.path.join(out, name + ".toc")
+    flavor = os.path.join(out, name + "_Forever.toc")
+    if not os.path.exists(main) and os.path.exists(flavor):
+        shutil.copy2(flavor, main)
+    for p in (main, flavor):
+        if os.path.exists(p):
+            patch_toc(p, v)
+    # 남은 .lua 의 @project-version@ 도 원본 버전으로
+    for dirpath, _, files in os.walk(out):
+        for fn in files:
+            if fn.endswith(".lua"):
+                p = os.path.join(dirpath, fn)
+                s = open(p, encoding="utf-8", errors="surrogateescape").read()
+                if "@project-version@" in s:
+                    open(p, "w", encoding="utf-8", errors="surrogateescape", newline="").write(
+                        s.replace("@project-version@", v["tag"].lstrip("v")))
+    with open(os.path.join(out, "VENDOR.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("이 폴더는 남이 만든 애드온을 그대로 넣은 것입니다 (tools/vendor/vendor.py).\n")
+        f.write("출처: %s\n버전: %s\n라이선스: %s (원작자 라이선스 파일 참고)\n" % (
+            ("https://github.com/" + v["repo"]) if v.get("repo") else v["zip"], v["tag"], v["license"]))
+        f.write("바꾼 것: toc 의 제목·설명·사용법(한국어)·X-Since·X-Vendor 줄, @project-version@ → 원본 버전. 코드는 그대로.\n")
+    n = sum(len(fs) for _, _, fs in os.walk(out))
+    print("%-18s %s  파일 %d개 → addons/%s" % (name, v["tag"], n, name))
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    want = set(sys.argv[1:])
+    for v in VENDORS:
+        if not want or v["name"] in want:
+            vendor(v)
