@@ -57,19 +57,43 @@ VENDORS = [
         "drop": ["Fellowstep_Mainline.toc"],
     },
     {
+        "name": "MeioAutoRank", "repo": "MeioNeiz/MeioAutoRank", "tag": "v1.2.0", "license": "MIT", "sub": "addons/MeioAutoRank", "since": "0.9.18",
+        "title": "단축바 새 랭크 |cffaaaaaa(MeioAutoRank)|r",
+        "notes": "새 랭크를 배우면 단축바의 옛 랭크를 새 것으로 바꿔 준다 (포에버는 1랭크를 그대로 둠). 남이 만든 애드온(MeioNeiz, MIT). 게임에서 /autorank",
+        "usage": [
+            "설치하면 바로 켜집니다. 새 랭크를 배우면 단축바의 옛 랭크가 새 랭크로 바뀝니다 (전투 중이면 전투 뒤에)",
+            "마법사 물·빵, 생명석 같은 창조 아이템도 가방의 가장 좋은 것으로. 소환수 단축바도",
+            "일부러 낮은 랭크를 끌어다 놓으면 그대로 둡니다 (예: 생명력 전환 1랭크)",
+            "/autorank list — 아직 낮은 랭크인 버튼 목록과 [올리기] 버튼. 화면 글자는 영어",
+            "남이 만든 애드온입니다 (MeioNeiz, MIT)",
+        ],
+    },
+    {
+        "name": "ForeverQuestPins", "repo": "TylerAkins/forever-quest-pins", "tag": "v1.3.0", "license": "GPL-3.0", "since": "0.9.18",
+        "title": "받을 수 있는 퀘스트 |cffaaaaaa(ForeverQuestPins)|r",
+        "notes": "지도에 아직 안 받은 퀘스트 시작 위치(!), NPC 툴팁·이름표에 받을 퀘스트·보고할 퀘스트, 퀘스트 찾기 창. 남이 만든 애드온(TylerAkins, GPLv3). QuestieDB 필요(함께 깔림)",
+        "usage": [
+            "큰 지도에 받을 수 있는 퀘스트 시작 위치가 ! 로 (노랑 = 보통, 파랑 = 반복, 주황 = 던전, 직업색 = 직업 퀘스트)",
+            "NPC 에 마우스를 올리면 받을 퀘스트·보고할 퀘스트, 이름표 옆에 ! ? 아이콘",
+            "미니맵 버튼: 왼쪽 클릭 = 퀘스트 찾기(지역별 진행도), 오른쪽 클릭 = 설정",
+            "함께 깔리는 퀘스트 데이터(QuestieDB)가 있어야 동작합니다. 한국어 지원",
+            "남이 만든 애드온입니다 (TylerAkins, GPLv3)",
+        ],
+    },
+    {
         "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip",
         "tag": "v1.1.7", "license": "GPL-3.0", "raw": True,     # 릴리스 압축 파일은 이미 배포본: 통째로
         "title": "퀘스트 데이터 |cffaaaaaa(QuestieDB)|r",
-        "notes": "파티 퀘스트 진행(Fellowstep)이 쓰는 포에버 퀘스트·NPC 데이터. 화면은 없음. Questie 팀(GPLv3)의 것을 그대로 넣음",
+        "notes": "파티 퀘스트 진행(Fellowstep)·받을 수 있는 퀘스트(ForeverQuestPins)가 쓰는 포에버 퀘스트·NPC 데이터. 화면은 없음. Questie 팀(GPLv3)의 것을 그대로 넣음",
         "usage": [
-            "화면이 없는 데이터 애드온입니다. 파티 퀘스트 진행(Fellowstep)이 퀘스트 연계를 알려고 씁니다",
+            "화면이 없는 데이터 애드온입니다. 파티 퀘스트 진행·받을 수 있는 퀘스트가 씁니다",
             "Questie 팀이 만든 것입니다 (GPLv3). 퀘스트 비서도 같은 데이터를 씁니다",
         ],
     },
 ]
 
-SKIP_DIRS = {".git", ".github", "tests", "test", "docs", "tools", "gen", "emulator", "generator", "support"}
-SKIP_EXT = {".md", ".py", ".sh", ".ps1", ".cmd", ".json", ".yml", ".yaml", ".png", ".jpg"}
+SKIP_DIRS = {".git", ".github", "tests", "test", "docs", "tools", "gen", "emulator", "generator", "support", "cmd", "internal"}
+SKIP_EXT = {".md", ".py", ".sh", ".ps1", ".cmd", ".json", ".yml", ".yaml", ".png", ".jpg", ".go", ".mod", ".sum"}
 
 
 def fetch_git(repo, tag, dest):
@@ -99,7 +123,8 @@ def copy_addon(src, out, v):
                 continue
             ext = os.path.splitext(fn)[1].lower()
             is_license = fn.upper().startswith("LICENSE") or fn.lower().startswith("gpl")
-            if ext in SKIP_EXT and not is_license and not (ext == ".png" and "media" in relf.split(os.sep)):
+            in_media = any(p.lower() in ("media", "textures", "icons", "art") for p in relf.split(os.sep)[:-1])
+            if ext in SKIP_EXT and not is_license and not (ext in (".png", ".jpg") and in_media):
                 continue
             os.makedirs(os.path.join(out, rel), exist_ok=True)
             shutil.copy2(os.path.join(dirpath, fn), os.path.join(out, relf))
@@ -111,7 +136,7 @@ def patch_toc(path, v):
     lines = [l for l in text.split("\n") if not re.match(r"## (Title|Notes|X-Usage-\d+|X-Since|X-Vendor|X-Dev)\s*:", l)]
     head = ["## Title: " + v["title"], "## Notes: " + v["notes"]]
     head += ["## X-Usage-%d: %s" % (i + 1, u) for i, u in enumerate(v["usage"])]
-    head += ["## X-Since: " + SINCE,
+    head += ["## X-Since: " + v.get("since", SINCE),
              "## X-Vendor: %s %s (%s) — tools/vendor/vendor.py" % (v.get("repo") or v.get("zip"), v["tag"], v["license"])]
     i = next((k for k, l in enumerate(lines) if l.startswith("## Interface")), -1) + 1
     lines[i:i] = head

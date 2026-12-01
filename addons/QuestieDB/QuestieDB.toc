@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: 퀘스트 데이터 |cffaaaaaa(QuestieDB)|r
-## Notes: 파티 퀘스트 진행(Fellowstep)이 쓰는 포에버 퀘스트·NPC 데이터. 화면은 없음. Questie 팀(GPLv3)의 것을 그대로 넣음
-## X-Usage-1: 화면이 없는 데이터 애드온입니다. 파티 퀘스트 진행(Fellowstep)이 퀘스트 연계를 알려고 씁니다
+## Notes: 파티 퀘스트 진행(Fellowstep)·받을 수 있는 퀘스트(ForeverQuestPins)가 쓰는 포에버 퀘스트·NPC 데이터. 화면은 없음. Questie 팀(GPLv3)의 것을 그대로 넣음
+## X-Usage-1: 화면이 없는 데이터 애드온입니다. 파티 퀘스트 진행·받을 수 있는 퀘스트가 씁니다
 ## X-Usage-2: Questie 팀이 만든 것입니다 (GPLv3). 퀘스트 비서도 같은 데이터를 씁니다
 ## X-Since: 0.9.17
 ## X-Vendor: https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip v1.1.7 (GPL-3.0) — tools/vendor/vendor.py

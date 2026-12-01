@@ -68,3 +68,6 @@ WoW 포에버는 최신 엔진이다 (`GetQuestLogTitle`, `OnTooltipSetItem`, `C
 - 드랍 몹 정보가 없어서 "이 몹이 목표 아이템을 떨군다" 는 모른다 (처치 목표만 몹 툴팁에 표시).
 - 퀘스트 번호를 주지 않는 클라이언트면 연결 배우기가 안 됨 → 목표 이름 일치만 동작.
 - 가방 애드온(Bagnon 등)에는 빨간 X 가 안 붙는다 (정리 창은 동작).
+
+## 퀘스트 아이템 반짝임 유지 (v0.9.18)
+- CVar `outlineModeShowLootEffectWhenDisabled` = 1 을 접속·그래픽 품질 CVar 변경(CVAR_UPDATE)·전투 끝에 다시 건다. `/퀘스트 반짝`. 아이디어 ForeverLootSparkles(GPL-3), 코드는 직접.

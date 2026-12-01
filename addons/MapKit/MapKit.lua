@@ -148,12 +148,18 @@ local function pinEnter(self)
     GameTooltip:AddLine("→ " .. names(info.to), 0.4, 1, 0.4, true)
     GameTooltip:AddLine("누르면 " .. ns.MapName(info.to[1]) .. " 지도로 넘어갑니다.", 0.6, 0.6, 0.6, true)
   end
+  GameTooltip:AddLine("Ctrl+클릭: 여기로 길 안내", 0.5, 0.8, 1)
   GameTooltip:Show()
 end
 
 local function pinClick(self, button)
   local info = self.info
   if button ~= "LeftButton" or not info then return end
+  if IsControlKeyDown() and ns.SetWaypoint then          -- Ctrl+클릭: 그 자리로 길 안내
+    local label = info.name or (info.to and ns.MapName(info.to[1]) and ("→ " .. ns.MapName(info.to[1]))) or nil
+    ns.SetWaypoint(WorldMapFrame:GetMapID(), info.x, info.y, label)
+    return
+  end
   if info.kind == "dungeon" or info.kind == "raid" then
     if DungeonNav_Open then DungeonNav_Open(info.id) end
   elseif info.to and info.to[1] then

@@ -1,0 +1,25 @@
+## Interface: 16001
+## Title: 단축바 새 랭크 |cffaaaaaa(MeioAutoRank)|r
+## Notes: 새 랭크를 배우면 단축바의 옛 랭크를 새 것으로 바꿔 준다 (포에버는 1랭크를 그대로 둠). 남이 만든 애드온(MeioNeiz, MIT). 게임에서 /autorank
+## X-Usage-1: 설치하면 바로 켜집니다. 새 랭크를 배우면 단축바의 옛 랭크가 새 랭크로 바뀝니다 (전투 중이면 전투 뒤에)
+## X-Usage-2: 마법사 물·빵, 생명석 같은 창조 아이템도 가방의 가장 좋은 것으로. 소환수 단축바도
+## X-Usage-3: 일부러 낮은 랭크를 끌어다 놓으면 그대로 둡니다 (예: 생명력 전환 1랭크)
+## X-Usage-4: /autorank list — 아직 낮은 랭크인 버튼 목록과 [올리기] 버튼. 화면 글자는 영어
+## X-Usage-5: 남이 만든 애드온입니다 (MeioNeiz, MIT)
+## X-Since: 0.9.18
+## X-Vendor: MeioNeiz/MeioAutoRank v1.2.0 (MIT) — tools/vendor/vendor.py
+## Category: Meio
+## IconTexture: Interface\Icons\INV_Misc_Book_09
+## AddonCompartmentFunc: MeioAutoRank_OnAddonCompartmentClick
+## Version: 1.2.0
+## Author: MeioNeiz
+## X-Website: https://github.com/MeioNeiz/MeioAutoRank
+## X-License: MIT
+## X-Curse-Project-ID: 1822718
+## X-Wago-ID: Q6aq176W
+## SavedVariables: MeioAutoRankDB, AutoRankDB
+## SavedVariablesPerCharacter: MeioAutoRankCharDB, AutoRankCharDB
+
+MeioAutoRank.lua
+List.lua
+Settings.lua

@@ -32,7 +32,7 @@ local function versionText()
 end
 
 local QUEST_CLASS = 12          -- 아이템 분류: 퀘스트
-local DEFAULT_OPT = { tooltip = true, alert = true, level = true, popup = true, bagmark = true }
+local DEFAULT_OPT = { tooltip = true, alert = true, level = true, popup = true, bagmark = true, sparkle = true }
 local db, cdb                   -- QuestKitDB (공용: 설정, 아이템↔퀘스트 연결), QuestKitCharDB (캐릭터: 끝낸/포기한 퀘스트)
 
 -- API (새/옛 이름 둘 다) -----------------------------------------------------------
@@ -732,6 +732,35 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
   end
 end)
 
+-- 8-1. 퀘스트 아이템 반짝임 유지 ------------------------------------------------------------
+-- 땅에 떨어진/몹이 가진 퀘스트 아이템의 반짝임은 CVar outlineModeShowLootEffectWhenDisabled 인데,
+-- 그래픽 설정(품질 단계)을 바꾸면 꺼진다. 접속할 때와 그래픽 설정이 바뀔 때마다 다시 켠다.
+-- (방식: ForeverLootSparkles, svengabr, GPL-3 — 코드는 직접 짬)
+local SPARKLE_CVAR = "outlineModeShowLootEffectWhenDisabled"
+local SPARKLE_WATCH = { graphicsquality = true, raidgraphicsquality = true, [SPARKLE_CVAR:lower()] = true }
+local sparkleBusy = false
+local function applySparkle()
+  if not db or not db.opt.sparkle or sparkleBusy then return end
+  if InCombatLockdown() then return end
+  local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+  local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+  if not get or not set then return end
+  local ok, cur = pcall(get, SPARKLE_CVAR)
+  if ok and cur ~= nil and cur ~= "1" then
+    sparkleBusy = true
+    pcall(set, SPARKLE_CVAR, "1")
+    sparkleBusy = false
+  end
+end
+local spev = CreateFrame("Frame")
+spev:RegisterEvent("PLAYER_ENTERING_WORLD")
+spev:RegisterEvent("CVAR_UPDATE")
+spev:RegisterEvent("PLAYER_REGEN_ENABLED")
+spev:SetScript("OnEvent", function(_, event, name)
+  if event == "CVAR_UPDATE" and not (type(name) == "string" and SPARKLE_WATCH[name:lower()]) then return end
+  C_Timer.After(0.5, applySparkle)
+end)
+
 -- 9. 명령어 ---------------------------------------------------------------------------
 
 local OPT_NAMES = {
@@ -740,8 +769,9 @@ local OPT_NAMES = {
   ["레벨"] = { "level", "퀘스트 목록에 [레벨] 표시" },
   ["자동창"] = { "popup", "보고 뒤 남은 아이템이 있으면 정리 창 자동으로 열기" },
   ["표시"] = { "bagmark", "가방에서 지워도 되는 아이템에 빨간 X" },
+  ["반짝"] = { "sparkle", "퀘스트 아이템 반짝임 유지 (그래픽 설정을 바꿔도 다시 켬)" },
 }
-local OPT_ORDER = { "툴팁", "알림", "레벨", "자동창", "표시" }
+local OPT_ORDER = { "툴팁", "알림", "레벨", "자동창", "표시", "반짝" }
 
 local function showHelp()
   say("버전 " .. versionText())
@@ -774,6 +804,7 @@ SlashCmdList.QUESTKIT = function(msg)
     db.opt[o[1]] = not db.opt[o[1]]
     say(o[2] .. ": " .. (db.opt[o[1]] and (OK .. "켬|r") or (NG .. "끔|r")))
     queue()
+    if o[1] == "sparkle" then applySparkle() end
   else
     say(NG .. "모르는 명령입니다.|r " .. KEY .. "/퀘스트 도움말|r")
   end

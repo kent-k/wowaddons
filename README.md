@@ -54,14 +54,16 @@ addons/              애드온 하나당 폴더 하나 (폴더 이름 = .toc 이
   DNProbe/           던전 안 맵/좌표 기능 진단 (진단용)
   MacroKit/          매크로 공방: 템플릿 골라 빈칸 채우면 매크로 생성 (/매공)
   WatchKit/          표시판·마법봉 알림: 기술·버프·아이템 아이콘 줄 + 깜빡한 것(마법봉 사격, 빠진 버프, 무기 독) 단축바 버튼 반짝 (/표시판, /마법봉)
-  MapKit/            지도 도우미: 큰 지도에 안 가 본 곳까지 다 보이기, 지역 출구, 배·비행선 타는 곳 (/지도)
+  MapKit/            지도 도우미: 안 가 본 곳 보이기, 출구·탈것·던전·NPC 아이콘, 지도 옮기기·크기, 길 안내 (/지도, /way)
                      Data.lua 는 게임 데이터에서 뽑음 (tools/casc/gen_map_data.py)
   LastBreathForever/ (남의 것, MIT) 남은 생존 시간: 대상·이름표 옆 죽기까지 남은 초 (/lbf)
   MeioPlates/        (남의 것, MIT) 이름표 남은 공격: 몇 번 더 때려야 죽는지 (/meioplates)
   Fellowstep/        (남의 것, MIT) 파티 퀘스트 진행 (/fs)
-  QuestieDB/         (남의 것, GPLv3) Fellowstep 이 쓰는 퀘스트 데이터
-                     ↑ 네 개는 tools/vendor/vendor.py 가 정해진 릴리스를 받아 넣는다 (toc 의 한국어 제목·사용법만 바꿈)
-  QoLKit/            편의 모음: 빠른 줍기, 회색 템 판매, 자동 수리, 쿨다운 숫자, 우편 모두 받기, 퀘스트 빠른 진행, 내 좌표 (/편의, /위치)
+  MeioAutoRank/      (남의 것, MIT) 단축바 새 랭크 자동 교체 (/autorank)
+  ForeverQuestPins/  (남의 것, GPLv3) 받을 수 있는 퀘스트 시작 위치·NPC 퀘스트 표시
+  QuestieDB/         (남의 것, GPLv3) Fellowstep·ForeverQuestPins 가 쓰는 퀘스트 데이터
+                     ↑ 여섯 개는 tools/vendor/vendor.py 가 정해진 릴리스를 받아 넣는다 (toc 의 한국어 제목·사용법만 바꿈)
+  QoLKit/            편의 모음: 빠른 줍기, 회색 템 판매, 자동 수리, 쿨다운 숫자, 우편 모두 받기, 퀘스트 빠른 진행, 내 좌표, 다음 정류장 내리기, 희귀 몹 알림 (/편의, /위치, /희귀)
   KillShot/          킬각: 운영 중지 (블리자드가 전투 기록·전투 중 체력을 막음) — 안내만 함
   QuestKit/          퀘스트 비서: 끝낸 퀘스트 아이템 찾아서 지우기, 툴팁 진행도, 완료 알림 (/퀘스트)
                      QuestData.lua 는 QuestieDB(GPLv3) 에서 뽑은 아이템↔퀘스트 관계 (tools/questdb/build_questdb.py)

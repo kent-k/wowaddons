@@ -62,3 +62,7 @@ addons/DungeonNav/DungeonNav.lua   던전 퀘스트 목록 패널 추가
 ## 7. 나중에
 
 - 자원·재료 트래커, 클릭 캐스팅, 이름표 (QoL 로드맵 2~4순위) — 각각 별도 문서로.
+
+## v0.9.18
+- 다음 정류장에서 내리기 (`Taxi.lua`): `UnitOnTaxi` 동안 버튼, `TaxiRequestEarlyLanding()` (보호 안 됨). 경로 이름은 `TakeTaxiNode` 를 hooksecurefunc 해서 `GetNumRoutes`·`TaxiGetNodeSlot`·`TaxiNodeName`. 아이디어 MeioNextStop(MIT).
+- 희귀 몹 알림 (`Rares.lua`): 이름표·대상·마우스오버의 `UnitClassification` 이 rare/rareelite 면 경보음·RaidNotice·채팅 위치, 전투 밖이면 SecureActionButton(macro /target) [대상 잡기]. 기록 QoLKitDB.rares, `/희귀`. 같은 몹 5분에 한 번. 아이디어 MeioRares(MIT).

@@ -45,3 +45,6 @@ addons/MapKit/
   (v0.9.4~0.9.5 는 접속 때 지도가 없으면 아무것도 안 하고 끝났다.)
 
 - 포탈: 포에버 QuestieDB 오브젝트에 고정 포탈이 없다 (클래식엔 도시 포탈이 없음). 마법사 순간이동 훈련사는 마법사의 직업 훈련사로 나온다.
+
+## 길 안내 (v0.9.18, `Waypoint.lua`)
+- `/way x y [설명]`, `/way 지역이름 x y`, `/way` = 지우기. 지도 아이콘 Ctrl+클릭 = 그 자리. `C_Map.SetUserWaypoint` + `C_SuperTrack.SetSuperTrackedUserWaypoint` (게임 기본 길 안내 화살표·거리). 던전 네비 정밀 위치는 사용자 웨이포인트를 기억했다가 되돌린다.
