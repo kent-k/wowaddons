@@ -273,5 +273,5 @@ SlashCmdList.KQUESTLEARN = function(msg)
         local title = ns.GetQuestTitle and ns.GetQuestTitle(questID, true)
         print(("   숨김: %s (%d)"):format(title or "?", questID))
     end
-    print("   |cffaaaaaa/퀘핀 지우기|r 숨김 모두 풀기 · |cffaaaaaa/fqp why 번호|r 퀘스트가 왜 보이는지/숨었는지 · |cffaaaaaa/fqp trivial|r 낮은 레벨(회색) 퀘스트 보이기")
+    print("   |cffaaaaaa/퀘핀 레벨 20 30|r 이 레벨대 퀘스트만 (지도 위 버튼으로도) · |cffaaaaaa/퀘핀 지우기|r 숨김 모두 풀기 · |cffaaaaaa/fqp why 번호|r 퀘스트가 왜 보이는지/숨었는지 · |cffaaaaaa/fqp trivial|r 낮은 레벨(회색) 퀘스트 끄기·켜기")
 end

@@ -78,10 +78,11 @@ VENDORS = [
             "미니맵 버튼: 왼쪽 클릭 = 퀘스트 찾기(지역별 진행도), 오른쪽 클릭 = 설정",
             "함께 깔리는 퀘스트 데이터(QuestieDB)가 있어야 동작합니다. 한국어 지원",
             "NPC 와 대화하면 실제로 주는 퀘스트로 지도를 바로잡습니다: 안 주는 퀘스트는 숨기고, 데이터에 없던 퀘스트는 기억 (/퀘핀)",
+            "큰 지도 위쪽 [퀘스트 레벨] 버튼 = 보일 퀘스트 레벨대 고르기 (/퀘핀 레벨 20 30)",
             "지도의 ! 를 Shift+클릭 = 그 퀘스트 숨기기. 낮은 레벨(회색) 퀘스트도 기본으로 보임 (/fqp trivial = 끄기·켜기)",
             "남이 만든 애드온입니다 (TylerAkins, GPLv3)",
         ],
-        "extra": ["KLearn.lua"],   # tools/vendor/extra/ForeverQuestPins/ — 우리가 덧붙인 보정 파일
+        "extra": ["KLearn.lua", "KLevel.lua"],   # tools/vendor/extra/ForeverQuestPins/ — 우리가 덧붙인 보정 파일
     },
     {
         "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip",

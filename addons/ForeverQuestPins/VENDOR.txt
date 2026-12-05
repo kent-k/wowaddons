@@ -4,3 +4,4 @@
 라이선스: GPL-3.0 (원작자 라이선스 파일 참고)
 바꾼 것: toc 의 제목·설명·사용법(한국어)·X-Since·X-Vendor 줄, @project-version@ → 원본 버전. 코드는 그대로.
 덧붙인 파일: KLearn.lua (우리가 만듦, tools/vendor/extra/ForeverQuestPins/, 원본과 같은 라이선스)
+덧붙인 파일: KLevel.lua (우리가 만듦, tools/vendor/extra/ForeverQuestPins/, 원본과 같은 라이선스)
