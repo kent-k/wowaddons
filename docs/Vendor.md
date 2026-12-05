@@ -15,3 +15,12 @@
 
 업데이트: vendor.py 의 tag 를 바꾸고 `python -I tools/vendor/vendor.py [이름]` → 커밋 → 릴리스.
 화면 글자: LastBreathForever·ForeverQuestPins 는 한국어, 나머지는 영어. X-Since: 처음 넣은 4개 0.9.17, MeioAutoRank·ForeverQuestPins 0.9.18 (vendor.py 의 since).
+
+## 덧붙인 파일 (extra)
+
+원본 코드는 고치지 않고, `tools/vendor/extra/<이름>/` 의 파일을 복사해 toc 맨 끝에 올린다 (vendor.py 의 `extra`). 원본과 같은 라이선스.
+
+- ForeverQuestPins/KLearn.lua: 퀘스트 데이터(클래식 기준)와 포에버 실제 퀘스트가 어긋나는 것을 NPC 대화 결과로 바로잡는다.
+  - NPC 와 대화했는데 데이터상 줄 퀘스트를 안 주면 그 캐릭터에서 숨김(`npc-not-offered`). 레벨이 바뀌거나 선행 퀘스트를 끝내면 다시 보임.
+  - 퀘스트를 주는 대화가 3가지다: 대화 창, 인사 창, 바로 퀘스트 창. 원본은 이번 접속 동안만 기억하고 인사 창은 놓친다. KLearn 은 3가지 모두에서 NPC 가 준 퀘스트 위치를 `ForeverQuestPinsDB.kLearn` 에 저장해 다음 접속에도 지도에 둔다.
+  - `/퀘핀` 보정 내역, `/퀘핀 지우기` 숨김 풀기. `/fqp unhide all` 도 같이 푼다.

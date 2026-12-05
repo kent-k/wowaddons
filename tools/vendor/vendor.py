@@ -77,8 +77,11 @@ VENDORS = [
             "NPC 에 마우스를 올리면 받을 퀘스트·보고할 퀘스트, 이름표 옆에 ! ? 아이콘",
             "미니맵 버튼: 왼쪽 클릭 = 퀘스트 찾기(지역별 진행도), 오른쪽 클릭 = 설정",
             "함께 깔리는 퀘스트 데이터(QuestieDB)가 있어야 동작합니다. 한국어 지원",
+            "NPC 와 대화하면 실제로 주는 퀘스트로 지도를 바로잡습니다: 안 주는 퀘스트는 숨기고, 데이터에 없던 퀘스트는 기억 (/퀘핀)",
+            "지도의 ! 를 Shift+클릭 = 그 퀘스트 숨기기, /fqp trivial = 낮은 레벨(회색) 퀘스트도 보이기",
             "남이 만든 애드온입니다 (TylerAkins, GPLv3)",
         ],
+        "extra": ["KLearn.lua"],   # tools/vendor/extra/ForeverQuestPins/ — 우리가 덧붙인 보정 파일
     },
     {
         "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip",
@@ -167,6 +170,13 @@ def vendor(v):
     for p in (main, flavor):
         if os.path.exists(p):
             patch_toc(p, v)
+    # 우리가 덧붙이는 파일 (tools/vendor/extra/<이름>/) — toc 맨 끝에 올린다
+    for fn in v.get("extra", []):
+        shutil.copy2(os.path.join(ROOT, "tools", "vendor", "extra", name, fn), os.path.join(out, fn))
+        for p in (main, flavor):
+            if os.path.exists(p):
+                t = open(p, encoding="utf-8").read().rstrip(chr(10))
+                open(p, "w", encoding="utf-8", newline=chr(10)).write(t + chr(10) + fn + chr(10))
     # 남은 .lua 의 @project-version@ 도 원본 버전으로
     for dirpath, _, files in os.walk(out):
         for fn in files:
@@ -181,6 +191,8 @@ def vendor(v):
         f.write("출처: %s\n버전: %s\n라이선스: %s (원작자 라이선스 파일 참고)\n" % (
             ("https://github.com/" + v["repo"]) if v.get("repo") else v["zip"], v["tag"], v["license"]))
         f.write("바꾼 것: toc 의 제목·설명·사용법(한국어)·X-Since·X-Vendor 줄, @project-version@ → 원본 버전. 코드는 그대로.\n")
+        for fn in v.get("extra", []):
+            f.write("덧붙인 파일: %s (우리가 만듦, tools/vendor/extra/%s/, 원본과 같은 라이선스)\n" % (fn, name))
     n = sum(len(fs) for _, _, fs in os.walk(out))
     print("%-18s %s  파일 %d개 → addons/%s" % (name, v["tag"], n, name))
 

@@ -5,7 +5,9 @@
 ## X-Usage-2: NPC 에 마우스를 올리면 받을 퀘스트·보고할 퀘스트, 이름표 옆에 ! ? 아이콘
 ## X-Usage-3: 미니맵 버튼: 왼쪽 클릭 = 퀘스트 찾기(지역별 진행도), 오른쪽 클릭 = 설정
 ## X-Usage-4: 함께 깔리는 퀘스트 데이터(QuestieDB)가 있어야 동작합니다. 한국어 지원
-## X-Usage-5: 남이 만든 애드온입니다 (TylerAkins, GPLv3)
+## X-Usage-5: NPC 와 대화하면 실제로 주는 퀘스트로 지도를 바로잡습니다: 안 주는 퀘스트는 숨기고, 데이터에 없던 퀘스트는 기억 (/퀘핀)
+## X-Usage-6: 지도의 ! 를 Shift+클릭 = 그 퀘스트 숨기기, /fqp trivial = 낮은 레벨(회색) 퀘스트도 보이기
+## X-Usage-7: 남이 만든 애드온입니다 (TylerAkins, GPLv3)
 ## X-Since: 0.9.18
 ## X-Vendor: TylerAkins/forever-quest-pins v1.3.0 (GPL-3.0) — tools/vendor/vendor.py
 ## Author: Tyler Akins
@@ -56,3 +58,4 @@ MinimapButton.lua
 QuestFinder.lua
 Core.lua
 SpokenTracker.lua
+KLearn.lua
