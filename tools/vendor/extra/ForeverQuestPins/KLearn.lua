@@ -218,8 +218,16 @@ f:RegisterEvent("GOSSIP_SHOW")
 f:RegisterEvent("QUEST_GREETING")
 f:RegisterEvent("QUEST_DETAIL")
 f:RegisterEvent("QUEST_TURNED_IN")
+-- 회색(낮은 레벨) 퀘스트도 기본으로 보이기. 기존 사용자도 한 번은 켜 준다 (그 뒤 /fqp trivial 로 끈 건 존중)
+if ns.defaults then ns.defaults.showTrivial = true end
+
 f:SetScript("OnEvent", function(_, event, a)
     if event == "PLAYER_LOGIN" then
+        local s = Store()
+        if not s.trivialOn and ns.SetOption then
+            s.trivialOn = true
+            pcall(ns.SetOption, "showTrivial", true)
+        end
         pcall(Replay)
     elseif event == "GOSSIP_SHOW" then
         C_Timer.After(0, function() pcall(OnList, "gossip") end)
