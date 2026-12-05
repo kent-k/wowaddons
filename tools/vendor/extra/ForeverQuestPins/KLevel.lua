@@ -1,11 +1,12 @@
 -- 우리가 덧붙인 파일 (wowaddons tools/vendor/extra, GPL-3.0-or-later — 원본과 같은 라이선스).
--- 퀘스트 레벨대 고르기: 큰 지도 위쪽 [퀘스트 레벨: 전체] 버튼 → 최소·최대 레벨 슬라이더.
+-- 퀘스트 레벨대 고르기: 큰 지도 위쪽 [퀘스트 레벨] 버튼 → 최소·최대 레벨 슬라이더. 기본값 = 내 레벨±3 (레벨 오르면 따라감).
 -- 정한 레벨대 밖의 퀘스트는 지도·툴팁에서 뺀다 (원본의 "내 레벨 기준 몇 아래/위" 설정과 함께 적용).
---   /퀘핀 레벨 20 30   20~30 레벨 퀘스트만     /퀘핀 레벨   전체로
--- 저장: ForeverQuestPinsDB.kLevel[캐릭터] = { min, max } (캐릭터별)
+--   /퀘핀 레벨 20 30   20~30 레벨 퀘스트만   /퀘핀 레벨 3   내 레벨±3   /퀘핀 레벨 전체
+-- 저장: ForeverQuestPinsDB.kLevel[캐릭터] = { mode = "rel"|"abs"|"all", rel, min, max } (캐릭터별, 없으면 rel 3)
 local _, ns = ...
 
 local MAXLV = 60
+local DEFAULT_REL = 3
 
 local function Bucket(create)
     ForeverQuestPinsDB = ForeverQuestPinsDB or {}
@@ -19,11 +20,33 @@ local function Bucket(create)
     return b
 end
 
-local function Range()
+local function MyLevel()
+    local ok, lv = pcall(UnitLevel, "player")
+    if ok and type(lv) == "number" and lv > 0 and not (issecretvalue and issecretvalue(lv)) then return lv end
+    return nil
+end
+
+local function Mode()
     local b = Bucket(false)
-    local lo, hi = b and b.min, b and b.max
-    if lo == 1 then lo = nil end
-    if hi == MAXLV then hi = nil end
+    local mode = b and b.mode
+    if mode == "abs" or mode == "all" then return mode, b end
+    return "rel", b
+end
+
+local function Range()
+    local mode, b = Mode()
+    if mode == "all" then return nil, nil end
+    local lo, hi
+    if mode == "rel" then
+        local me = MyLevel()
+        if not me then return nil, nil end
+        local r = (b and tonumber(b.rel)) or DEFAULT_REL
+        lo, hi = me - r, me + r
+    else
+        lo, hi = b.min, b.max
+    end
+    if lo and lo <= 1 then lo = nil end
+    if hi and hi >= MAXLV then hi = nil end
     return lo, hi
 end
 
@@ -51,20 +74,40 @@ end
 
 local function Label()
     local lo, hi = Range()
+    local mode, b = Mode()
+    if mode == "rel" then
+        return ("퀘스트 레벨: 내 레벨±%d (%d~%d)"):format((b and tonumber(b.rel)) or DEFAULT_REL, lo or 1, hi or MAXLV)
+    end
     if not lo and not hi then return "퀘스트 레벨: 전체" end
     return ("퀘스트 레벨: %d ~ %d"):format(lo or 1, hi or MAXLV)
 end
 
 local button, panel
 
+local function Changed()
+    if button then button:SetText(Label()) end
+    if ns.RequestRefresh then ns.RequestRefresh("klevel") end
+end
+
+local function ApplyRel(r)
+    local b = Bucket(true)
+    b.mode, b.rel = "rel", math.max(0, math.min(30, math.floor(tonumber(r) or DEFAULT_REL)))
+    Changed()
+end
+
 local function Apply(lo, hi)
     lo, hi = tonumber(lo), tonumber(hi)
     local b = Bucket(true)
+    if not lo and not hi then
+        b.mode = "all"
+        Changed()
+        return
+    end
+    b.mode = "abs"
     if lo and hi and lo > hi then lo, hi = hi, lo end
     b.min = lo and math.max(1, math.min(MAXLV, math.floor(lo))) or nil
     b.max = hi and math.max(1, math.min(MAXLV, math.floor(hi))) or nil
-    if button then button:SetText(Label()) end
-    if ns.RequestRefresh then ns.RequestRefresh("klevel") end
+    Changed()
 end
 
 local function MakeSlider(parent, label, y, get, set)
@@ -124,10 +167,7 @@ local function MakePanel()
         q:SetScript("OnClick", function() fn(); lowS:Sync(); highS:Sync() end)
     end
     quick("전체", -76, function() Apply(nil, nil) end)
-    quick("내 레벨±3", 0, function()
-        local me = UnitLevel("player") or 1
-        Apply(me - 3, me + 3)
-    end)
+    quick("내 레벨±3", 0, function() ApplyRel(3) end)
     quick("닫기", 76, function() panel:Hide() end)
     panel.Sync = function() lowS:Sync(); highS:Sync() end
     panel:Hide()
@@ -149,7 +189,8 @@ local function MakeButton()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetText("받을 수 있는 퀘스트 — 레벨대", 1, 1, 1)
         GameTooltip:AddLine("이 레벨대의 퀘스트만 지도에 ! 로 보입니다. 퀘스트 레벨 기준.", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("/퀘핀 레벨 20 30 · /퀘핀 레벨 (전체)", 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine("기본값은 내 레벨±3 (레벨이 오르면 따라감). 슬라이더를 움직이면 그 레벨대로 고정.", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("/퀘핀 레벨 20 30 · /퀘핀 레벨 3 (내 레벨±3) · /퀘핀 레벨 전체", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", GameTooltip_Hide)
@@ -158,8 +199,14 @@ end
 local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
+f:RegisterEvent("PLAYER_LEVEL_UP")
 f:SetScript("OnEvent", function(_, event, name)
-    if event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then
+    if event == "PLAYER_LEVEL_UP" then
+        C_Timer.After(0.5, function()
+            if Mode() == "rel" then Changed() end
+            if panel and panel:IsShown() then panel.Sync() end
+        end)
+    elseif event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then
         if WorldMapFrame then pcall(MakeButton) end
     end
 end)
@@ -172,10 +219,12 @@ SlashCmdList.KQUESTLEARN = function(msg)
         local lo, hi = rest:match("^(%d+)%s*[~%-%s]%s*(%d+)$")
         if lo then
             Apply(lo, hi)
-        else
+        elseif rest:match("^%d+$") then
+            ApplyRel(rest)
+        elseif rest == "전체" or rest == "all" then
             Apply(nil, nil)
         end
-        print("|cffffd100받을 수 있는 퀘스트:|r " .. Label() .. "  (|cffaaaaaa/퀘핀 레벨 20 30|r · |cffaaaaaa/퀘핀 레벨|r = 전체)")
+        print("|cffffd100받을 수 있는 퀘스트:|r " .. Label() .. "  (|cffaaaaaa/퀘핀 레벨 20 30|r · |cffaaaaaa/퀘핀 레벨 3|r = 내 레벨±3 · |cffaaaaaa/퀘핀 레벨 전체|r)")
         if panel and panel:IsShown() then panel.Sync() end
         return
     end
