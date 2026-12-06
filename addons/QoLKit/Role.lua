@@ -34,13 +34,18 @@ local W = {
   parry    = { tank = 12 },
   block    = { tank = 10 },
   blockval = { tank = 0.3 },
+  procdmg  = { melee = 0.12, tank = 0.08, ranged = 0.06 },   -- 무기 발동 피해 (분당 1번쯤 → 초당 공격력 환산)
+  procflat = { melee = 3, tank = 3, ranged = 2, caster = 2, healer = 2 },
 }
 
--- 툴팁 한 줄 → (능력치, 수치). 한국어 우선, 영어도 조금
+-- 툴팁 한 줄 → 능력치 목록. 포에버는 "지능 +17"(이름 먼저), 클래식은 "+17 지능" — 둘 다 읽는다.
+-- 착용 효과 한 줄에 여러 능력치("치유량이 최대 26만큼, 주문 공격력이 최대 9만큼")가 있으면 쉼표로 나눠 각각.
+-- 사용 효과(장신구 등)는 가동률 20%, 적중 시 효과(무기 발동)는 피해량·능력치로 대략 환산.
 local BASIC = {
-  { "힘", "str" }, { "민첩성", "agi" }, { "체력", "sta" }, { "지능", "int" }, { "정신력", "spi" },
+  { "힘", "str" }, { "민첩성", "agi" }, { "민첩", "agi" }, { "체력", "sta" }, { "지능", "int" }, { "정신력", "spi" },
   { "Strength", "str" }, { "Agility", "agi" }, { "Stamina", "sta" }, { "Intellect", "int" }, { "Spirit", "spi" },
 }
+local USE_UPTIME, PROC_UPTIME = 0.2, 0.15
 
 local function has(s, ...)
   for i = 1, select("#", ...) do
@@ -49,36 +54,69 @@ local function has(s, ...)
   return true
 end
 
-local function parseLine(s)
-  local n = tonumber(s:match("(%d+%.?%d*)"))
-  if not n then return end
-  -- 기본 능력치: "+10 힘"
-  local plus, word = s:match("^%+(%d+)%s+(.+)$")
-  if plus then
-    word = word:gsub("%s+$", "")
+-- 글 조각 → 능력치 이름 (수치 없이 낱말만 본다)
+local function classify(s)
+  local low = s:lower()
+  if has(s, "치유") and (has(s, "피해") or has(s, "공격력")) then return "dmgheal" end
+  if has(low, "healing") and has(low, "damage") then return "dmgheal" end
+  if has(s, "치유") or has(low, "healing") then return "heal" end
+  if (has(s, "마나") and has(s, "5초")) or has(low, "mana per 5") then return "mp5" end
+  if has(s, "원거리 전투력") or has(low, "ranged attack power") then return "rap" end
+  if has(s, "전투력") or has(low, "attack power") then return "ap" end
+  if has(s, "극대화") or (has(s, "주문") and has(s, "치명타")) or has(low, "spell critical") then return "spellcrit" end
+  if (has(s, "주문") and has(s, "적중")) or has(low, "hit with spells") then return "spellhit" end
+  if (has(s, "주문") and (has(s, "피해") or has(s, "공격력"))) or (has(s, "계열") and has(s, "피해")) or has(low, "spell damage") then return "spelldmg" end
+  if has(s, "치명타") or has(low, "critical strike") then return "crit" end
+  if has(s, "적중") or has(low, "chance to hit") then return "hit" end
+  if has(s, "방어 숙련") or has(low, "defense") then return "defense" end
+  if has(s, "회피") or has(low, "dodge") then return "dodge" end
+  if has(s, "무기 막기") or has(low, "parry") then return "parry" end
+  if (has(s, "방패") and has(s, "피해량")) or has(low, "block value") then return "blockval" end
+  if has(s, "방패") or has(s, "막을 확률") or has(low, "block") then return "block" end
+  for _, b in ipairs(BASIC) do
+    if s:find(b[1], 1, true) then return b[2] end
+  end
+end
+
+-- 조각에서 "능력치 수치" 고르기: "26만큼" > "+26" > "1%" > "by 26" > 첫 숫자 ("20초 동안"의 20을 피하려고)
+local function amount(s)
+  local n = s:match("(%d+)%s*만큼") or s:match("%+(%d+)") or s:match("(%d+)%%") or s:match("[Bb]y (%d+)") or s:match("(%d+)")
+  return tonumber(n)
+end
+
+local function parseLine(s, add)
+  -- 기본 능력치: "+10 힘" / "힘 +10"
+  local plus, word = s:match("^%+(%d+)%s+(.-)%s*$")
+  if not plus then word, plus = s:match("^(.-)%s*%+(%d+)%s*$") end
+  if plus and word and word ~= "" then
     for _, b in ipairs(BASIC) do
-      if word == b[1] then return b[2], tonumber(plus) end
+      if word == b[1] then add(b[2], tonumber(plus)); return end
     end
     if word:find("방어도") or word:find("저항") or word:find("Armor") or word:find("Resist") then return end
+    local stat = classify(word)
+    if stat then add(stat, tonumber(plus)) end
+    return
   end
-  local equip = s:find("착용 효과", 1, true) or s:find("Equip:", 1, true) or plus
-  if not equip then return end
-  if has(s, "치유") and (has(s, "피해") or has(s, "공격력")) then return "dmgheal", n end
-  if has(s, "Healing") and has(s, "Damage") then return "dmgheal", n end
-  if has(s, "치유") or has(s, "healing") then return "heal", n end
-  if has(s, "마나") and has(s, "5초") or has(s, "mana per 5") then return "mp5", n end
-  if has(s, "원거리 전투력") or has(s, "ranged attack power") then return "rap", n end
-  if has(s, "전투력") or has(s, "Attack Power") then return "ap", n end
-  if has(s, "극대화") or (has(s, "주문") and has(s, "치명타")) or has(s, "spell critical") then return "spellcrit", n end
-  if has(s, "주문") and has(s, "적중") or has(s, "hit with spells") then return "spellhit", n end
-  if has(s, "주문") and (has(s, "피해") or has(s, "공격력")) or has(s, "계열") and has(s, "피해") or has(s, "spell damage") then return "spelldmg", n end
-  if has(s, "치명타") or has(s, "critical strike") then return "crit", n end
-  if has(s, "적중") or has(s, "chance to hit") then return "hit", n end
-  if has(s, "방어 숙련") or has(s, "Defense") then return "defense", n end
-  if has(s, "회피") or has(s, "dodge") then return "dodge", n end
-  if has(s, "무기 막기") or has(s, "parry") then return "parry", n end
-  if has(s, "방패") and has(s, "피해량") or has(s, "block value") then return "blockval", n end
-  if has(s, "방패") or has(s, "막을 확률") or has(s, "block") then return "block", n end
+  local factor, proc
+  if s:find("착용 효과", 1, true) or s:find("Equip:", 1, true) then factor = 1
+  elseif s:find("사용 효과", 1, true) or s:find("Use:", 1, true) then factor = USE_UPTIME
+  elseif s:find("적중 시", 1, true) or s:find("Chance on hit", 1, true) then factor, proc = PROC_UPTIME, true
+  else return end
+  if proc then
+    -- 무기 발동: 피해를 주면 피해량(범위면 평균), 아니면 능력치 상승 × 가동률, 둘 다 아니면 "무언가 있음"
+    local lo, hi = s:match("(%d+)%s*[~%-]%s*(%d+)")
+    local dmg = lo and (tonumber(lo) + tonumber(hi)) / 2 or tonumber(s:match("(%d+)%s*의") or s:match("(%d+) damage"))
+    if dmg and (has(s, "피해") or has(s:lower(), "damage")) and not has(s, "증가") then add("procdmg", dmg); return end
+    local stat, n = classify(s), amount(s)
+    if stat and n then add(stat, n * factor) else add("procflat", 1) end
+    return
+  end
+  local found = false
+  for seg in s:gmatch("[^,]+") do
+    local stat, n = classify(seg), amount(seg)
+    if stat and n then add(stat, n * factor); found = true end
+  end
+  if not found and factor < 1 then add("procflat", 1) end      -- 읽지 못한 사용 효과도 조금은 쳐 준다
 end
 
 -- 종류로 기본 점수 (능력치가 없는 흰 템도 감이 오게)
@@ -164,6 +202,11 @@ local function clean(s)
   return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
+-- 비교 툴팁 아래 "아이템 교체 시 나타나는 변화" 부분부터는 그 템 능력치가 아니다
+local function isDeltaHeader(s)
+  return s:find("교체 시", 1, true) or s:find("If you replace", 1, true)
+end
+
 local function isRed(r, g, b)
   return r and not (issecretvalue and issecretvalue(r)) and r > 0.9 and g < 0.2 and b < 0.2
 end
@@ -172,16 +215,17 @@ local function linesFromTooltip(tt)
   local out, name = {}, tt:GetName()
   for i = 2, (tt:NumLines() or 0) do
     local red = false
-    local text
+    local text, right
     for _, side in ipairs({ "Left", "Right" }) do
       local fs = name and _G[name .. "Text" .. side .. i]
       local s = fs and fs:IsShown() and fs:GetText()
       if type(s) == "string" and s ~= "" and not (issecretvalue and issecretvalue(s)) then
-        if side == "Left" then text = clean(s) end
+        if side == "Left" then text = clean(s) else right = clean(s) end
         if isRed(fs:GetTextColor()) then red = true end
       end
     end
-    if text then out[#out + 1] = { text = text, red = red } end
+    if text and isDeltaHeader(text) then break end
+    if text then out[#out + 1] = { text = text, right = right, red = red } end
   end
   return out
 end
@@ -193,11 +237,14 @@ local function linesFromData(data)
     local l = data.lines[i]
     local s = l and l.leftText
     if type(s) == "string" and s ~= "" and not (issecretvalue and issecretvalue(s)) then
+      if isDeltaHeader(s) then break end
       local red = false
       for _, c in ipairs({ l.leftColor, l.rightColor }) do
         if type(c) == "table" and isRed(c.r, c.g, c.b) then red = true end
       end
-      out[#out + 1] = { text = clean(s), red = red }
+      local r = l.rightText
+      if type(r) ~= "string" or (issecretvalue and issecretvalue(r)) then r = nil end
+      out[#out + 1] = { text = clean(s), right = r and clean(r), red = red }
     end
   end
   return out
@@ -206,11 +253,17 @@ end
 -- 줄 → 능력치 합계 (+ 무기 초당 공격력)
 local function statsOf(lines)
   local st = {}
+  local function add(stat, v)
+    if W[stat] and v then st[stat] = (st[stat] or 0) + v end
+  end
   for _, l in ipairs(lines) do
-    local stat, v = parseLine(l.text)
-    if stat and W[stat] then st[stat] = (st[stat] or 0) + v end
+    parseLine(l.text, add)
     local dps = l.text:match("초당 공격력%s*([%d%.]+)") or l.text:match("([%d%.]+) damage per second")
     if dps then st.dps = tonumber(dps) end
+    for _, t in ipairs({ l.right or "", l.text }) do
+      local sp = t:match("속도%s*([%d%.]+)") or t:match("Speed%s*([%d%.]+)")
+      if sp and not st.speed then st.speed = tonumber(sp) end
+    end
   end
   return st
 end
@@ -230,17 +283,35 @@ local function roleScores(st, link)
   return score
 end
 
--- 내 역할 기준 점수 (비교용: 무기 초당 공격력 포함, 종류 힌트 없음). 내 역할 중 가장 높은 것
+-- 내 역할 기준 점수 (비교용: 무기 초당 공격력 × 속도 보정 포함, 종류 힌트 없음)
 local DPS_W = { melee = 6, ranged = 6, tank = 3 }
-local function myScore(st)
-  local mine = ns.MyRoles()
+-- 무기 속도 보정: 주무기·양손·원거리는 느릴수록(강타·조준 사격 등 한 방이 큼) 조금 더, 보조 무기는 빠를수록
+local function speedMul(st, loc, role)
+  local sp = st.speed
+  if not sp or not DPS_W[role] then return 1 end
+  local center, k
+  if loc == "INVTYPE_2HWEAPON" then center, k = 3.3, 0.06
+  elseif loc == "INVTYPE_WEAPONMAINHAND" or loc == "INVTYPE_WEAPON" then center, k = 2.6, 0.06
+  elseif loc == "INVTYPE_WEAPONOFFHAND" then center, k = 1.8, -0.05
+  elseif loc == "INVTYPE_RANGED" or loc == "INVTYPE_RANGEDRIGHT" then center, k = 2.8, 0.05
+  else return 1 end
+  return 1 + math.max(-0.1, math.min(0.1, (sp - center) * k))
+end
+
+local function roleScore(st, role, loc)
+  local s = (st.dps or 0) * (DPS_W[role] or 0) * speedMul(st, loc, role)
+  for stat, v in pairs(st) do
+    local w = W[stat] and W[stat][role]
+    if w then s = s + v * w end
+  end
+  return s
+end
+
+-- 혼자 볼 때: 내 역할 중 제일 높은 점수
+local function myScore(st, loc)
   local best, bestRole
-  for role in pairs(mine) do
-    local s = (st.dps or 0) * (DPS_W[role] or 0)
-    for stat, v in pairs(st) do
-      local w = W[stat] and W[stat][role]
-      if w then s = s + v * w end
-    end
+  for role in pairs((ns.MyRoles())) do
+    local s = roleScore(st, role, loc)
     if not best or s > best then best, bestRole = s, role end
   end
   return best or 0, bestRole
@@ -322,53 +393,72 @@ local function equipLocOf(link)
   return ok and loc or nil
 end
 
--- 돌려줌: 이 템 점수, 비교 대상 점수(nil = 빈 칸), 비교 대상 설명
+-- 착용 칸 하나 → 능력치 (false = 지금 그 템을 끼고 있음, nil = 빈 칸)
+local function slotStats(slot, link)
+  local id = GetInventoryItemLink("player", slot)
+  if not id then return nil end
+  if id == link then return false end
+  local lines = equippedLines(slot)
+  if not lines then return nil end
+  return { st = statsOf(lines), loc = equipLocOf(id) }
+end
+
+-- 비교 대상들(목록)의 역할 점수 합
+local function sumScore(list, role)
+  local t = 0
+  for _, e in ipairs(list) do t = t + roleScore(e.st, role, e.loc) end
+  return t
+end
+
+-- 돌려줌: 이 템 점수, 비교 대상 점수(nil = 빈 칸), 설명, 역할, 착용 중인 그 템인가
+-- 두 템을 같은 역할로 잰다 (내 역할 중 두 템 합이 제일 큰 역할 = 이 슬롯에서 실제로 쓰는 쪽)
 local function compareWithEquipped(st, link)
   local loc = equipLocOf(link)
   local slots = loc and SLOTS[loc]
   if not slots then return nil end
-  local mineScore, role = myScore(st)
-  local function slotScore(slot)
-    local id = GetInventoryItemLink("player", slot)
-    if not id then return nil, nil end
-    if id == link then return false end                    -- 지금 그걸 끼고 있음
-    local lines = equippedLines(slot)
-    if not lines then return nil, nil end
-    return (myScore(statsOf(lines))), id
-  end
-  local target, what
+  local targets, what
   if loc == "INVTYPE_2HWEAPON" then
-    local a, al = slotScore(16)
-    local b = slotScore(17)
-    if a == false then return nil end
-    if a or b then target, what = (a or 0) + (b or 0), (b and "주·보조 무기 합" or "주무기") end
+    local a, b = slotStats(16, link), slotStats(17, link)
+    if a == false then return nil, nil, nil, nil, true end
+    targets = {}
+    if a then targets[#targets + 1] = a end
+    if b then targets[#targets + 1] = b end
+    if #targets == 0 then targets = nil end
+    what = b and "주·보조 무기 합" or nil
   elseif #slots == 2 then
-    local a, al = slotScore(slots[1])
-    local b, bl = slotScore(slots[2])
-    if a == false or b == false then return nil end
-    if a == nil or b == nil then
-      target, what = nil, "빈 칸"                          -- 둘 중 하나 비어 있음
-    else
-      target = math.min(a, b)
-      what = "둘 중 약한 쪽"
-    end
+    local a, b = slotStats(slots[1], link), slotStats(slots[2], link)
+    if a == false or b == false then return nil, nil, nil, nil, true end
+    if a and b then targets, what = { a, b }, "둘 중 약한 쪽" end
   else
-    local a = slotScore(slots[1])
-    if a == false then return nil end
-    target, what = a, nil
+    local a = slotStats(slots[1], link)
+    if a == false then return nil, nil, nil, nil, true end
+    if a then targets = { a } end
   end
-  return mineScore, target, what, role
+  local bestRole, bestSum, mine, target
+  for role in pairs((ns.MyRoles())) do
+    local m = roleScore(st, role, loc)
+    local t
+    if targets and #slots == 2 and loc ~= "INVTYPE_2HWEAPON" then
+      t = math.min(roleScore(targets[1].st, role, targets[1].loc), roleScore(targets[2].st, role, targets[2].loc))
+    elseif targets then
+      t = sumScore(targets, role)
+    end
+    local sum = m + (t or 0)
+    if not bestSum or sum > bestSum then bestRole, bestSum, mine, target = role, sum, m, t end
+  end
+  if not bestRole then return nil end
+  return mine, target, what, bestRole
 end
 
 local function verdictLine(mineScore, target, what, role)
   local who = ROLE_NAME[role] or "내 역할"
   if target == nil then
-    return "|TInterface\\RaidFrame\\ReadyCheck-Ready:16|t |cff00ff00착용 칸이 비어 있음 (끼면 이득)|r", ("|cffaaaaaa%s 점수 %d|r"):format(who, mineScore)
+    return "|TInterface\\RaidFrame\\ReadyCheck-Ready:16|t |cff00ff00착용 칸이 비어 있음 (끼면 이득)|r", ("|cffaaaaaa%s 점수 %d|r"):format(who, math.floor(mineScore + 0.5))
   end
   local diff = mineScore - target
-  local base = math.max(math.abs(target), 1)
-  local pct = diff / base * 100
-  local tail = ("|cffaaaaaa%s 점수: 이 템 %d / 착용 중%s %d|r"):format(who, mineScore, what and ("(" .. what .. ")") or "", target)
+  -- 점수가 아주 작은 템(흰 템 등)끼리 %가 터지지 않게 바닥값 10
+  local pct = diff / math.max(math.abs(target), 10) * 100
+  local tail = ("|cffaaaaaa%s 점수: 이 템 %d / 착용 중%s %d|r"):format(who, math.floor(mineScore + 0.5), what and ("(" .. what .. ")") or "", math.floor(target + 0.5))
   if math.abs(pct) < 3 then
     return "|TInterface\\RaidFrame\\ReadyCheck-Waiting:16|t |cffffd100지금 장비와 비슷함|r", tail
   elseif diff > 0 then
@@ -376,6 +466,22 @@ local function verdictLine(mineScore, target, what, role)
   else
     return ("|TInterface\\Buttons\\Arrow-Down-Up:16|t |cffff4040지금 장비보다 나쁨 %d%%|r"):format(math.floor(pct - 0.5)), tail
   end
+end
+
+-- 점수에 무엇이 들어갔는지 (무기 속도·특수 효과)
+local function extrasNote(st, loc, role)
+  local parts = {}
+  if st.speed and st.dps and DPS_W[role] then
+    local m = speedMul(st, loc, role)
+    if math.abs(m - 1) >= 0.005 then
+      parts[#parts + 1] = ("속도 %.2f %s%d%%"):format(st.speed, m > 1 and "+" or "", math.floor((m - 1) * 100 + (m > 1 and 0.5 or -0.5)))
+    else
+      parts[#parts + 1] = ("속도 %.2f"):format(st.speed)
+    end
+  end
+  if st.procdmg or st.procflat then parts[#parts + 1] = "특수 효과" end
+  if #parts == 0 then return nil end
+  return "|cff888888(" .. table.concat(parts, " · ") .. " 반영)|r"
 end
 
 -- 툴팁 -----------------------------------------------------------------------------------------
@@ -419,17 +525,25 @@ local function onItem(tt)
       tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t |cffff7070내 역할 장비 아님|r")
     end
   end
+  local loc = equipLocOf(link)
   if compare then
     -- 옆에 같이 뜨는 "착용 중" 툴팁: 점수만
-    local s, role = myScore(st)
-    tt:AddLine(("|cffaaaaaa%s 점수 %d|r"):format(ROLE_NAME[role] or "내 역할", s))
+    local sc, role = myScore(st, loc)
+    tt:AddLine(("|cffaaaaaa%s 점수 %d|r"):format(ROLE_NAME[role] or "내 역할", math.floor(sc + 0.5)))
+    local note = extrasNote(st, loc, role)
+    if note then tt:AddLine(note) end
   elseif not red then
-    local mineScore, target, what, role = compareWithEquipped(st, link)
+    local mineScore, target, what, role, same = compareWithEquipped(st, link)
     if mineScore then
       local head, tail = verdictLine(mineScore, target, what, role)
       tt:AddLine(" ")
       tt:AddLine(head)
       tt:AddLine(tail)
+      local note = extrasNote(st, loc, role)
+      if note then tt:AddLine(note) end
+    elseif same then
+      local sc, r = myScore(st, loc)
+      tt:AddLine(("|cffaaaaaa지금 착용 중 · %s 점수 %d|r"):format(ROLE_NAME[r] or "내 역할", math.floor(sc + 0.5)))
     end
   end
   tt:Show()
