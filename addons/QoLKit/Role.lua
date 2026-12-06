@@ -157,41 +157,104 @@ function ns.MyRoles()
   return set, "직업"
 end
 
--- 툴팁에 빨간 글(착용 불가: 판금 못 입음, 레벨 부족 등)이 있나
-local function unusable(tt)
-  local name = tt:GetName()
+-- 툴팁 줄 읽기 --------------------------------------------------------------------------
+-- 줄 = { text = 글, red = 빨간 글인가 }. 보이는 툴팁에서도, 툴팁 데이터(C_TooltipInfo)에서도 같은 모양으로
+
+local function clean(s)
+  return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+local function isRed(r, g, b)
+  return r and not (issecretvalue and issecretvalue(r)) and r > 0.9 and g < 0.2 and b < 0.2
+end
+
+local function linesFromTooltip(tt)
+  local out, name = {}, tt:GetName()
   for i = 2, (tt:NumLines() or 0) do
+    local red = false
+    local text
     for _, side in ipairs({ "Left", "Right" }) do
       local fs = name and _G[name .. "Text" .. side .. i]
-      if fs and fs:IsShown() and fs:GetText() then
-        local r, g, b = fs:GetTextColor()
-        if r and not (issecretvalue and issecretvalue(r)) and r > 0.9 and g < 0.2 and b < 0.2 then return true end
+      local s = fs and fs:IsShown() and fs:GetText()
+      if type(s) == "string" and s ~= "" and not (issecretvalue and issecretvalue(s)) then
+        if side == "Left" then text = clean(s) end
+        if isRed(fs:GetTextColor()) then red = true end
       end
     end
+    if text then out[#out + 1] = { text = text, red = red } end
   end
+  return out
+end
+
+local function linesFromData(data)
+  local out = {}
+  if type(data) ~= "table" or type(data.lines) ~= "table" then return out end
+  for i = 2, #data.lines do
+    local l = data.lines[i]
+    local s = l and l.leftText
+    if type(s) == "string" and s ~= "" and not (issecretvalue and issecretvalue(s)) then
+      local red = false
+      for _, c in ipairs({ l.leftColor, l.rightColor }) do
+        if type(c) == "table" and isRed(c.r, c.g, c.b) then red = true end
+      end
+      out[#out + 1] = { text = clean(s), red = red }
+    end
+  end
+  return out
+end
+
+-- 줄 → 능력치 합계 (+ 무기 초당 공격력)
+local function statsOf(lines)
+  local st = {}
+  for _, l in ipairs(lines) do
+    local stat, v = parseLine(l.text)
+    if stat and W[stat] then st[stat] = (st[stat] or 0) + v end
+    local dps = l.text:match("초당 공격력%s*([%d%.]+)") or l.text:match("([%d%.]+) damage per second")
+    if dps then st.dps = tonumber(dps) end
+  end
+  return st
+end
+
+local function anyRed(lines)
+  for _, l in ipairs(lines) do if l.red then return true end end
   return false
 end
 
-local function compute(tt, link)
+-- 역할별 점수 (비율용: 무기 초당 공격력은 빼고, 종류 힌트는 넣는다)
+local function roleScores(st, link)
   local score = {}
-  local n = tt.NumLines and tt:NumLines() or 0
-  local name = tt:GetName()
-  for i = 2, n do
-    local fs = name and _G[name .. "TextLeft" .. i]
-    local s = fs and fs:GetText()
-    if type(s) == "string" and s ~= "" and not (issecretvalue and issecretvalue(s)) then
-      s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-      local stat, v = parseLine(s)
-      if stat and W[stat] then
-        for role, w in pairs(W[stat]) do score[role] = (score[role] or 0) + v * w end
-      end
-    end
+  for stat, v in pairs(st) do
+    for role, w in pairs(W[stat] or {}) do score[role] = (score[role] or 0) + v * w end
   end
-  typeHints(link, score)
+  if link then typeHints(link, score) end
+  return score
+end
+
+-- 내 역할 기준 점수 (비교용: 무기 초당 공격력 포함, 종류 힌트 없음). 내 역할 중 가장 높은 것
+local DPS_W = { melee = 6, ranged = 6, tank = 3 }
+local function myScore(st)
+  local mine = ns.MyRoles()
+  local best, bestRole
+  for role in pairs(mine) do
+    local s = (st.dps or 0) * (DPS_W[role] or 0)
+    for stat, v in pairs(st) do
+      local w = W[stat] and W[stat][role]
+      if w then s = s + v * w end
+    end
+    if not best or s > best then best, bestRole = s, role end
+  end
+  return best or 0, bestRole
+end
+
+local ROLE_NAME = {}
+for _, r in ipairs(ROLES) do ROLE_NAME[r.key] = r.name end
+
+-- 비율과 내 역할 맞음 판정. 돌려줌: 표시 글, "full"|"part"|nil
+local function judge(st, link)
+  local score = roleScores(st, link)
   local total = 0
   for _, v in pairs(score) do total = total + v end
   if total <= 0 then return nil end
-  local parts = {}
   local list = {}
   for _, r in ipairs(ROLES) do
     local p = (score[r.key] or 0) / total * 100
@@ -205,13 +268,12 @@ local function compute(tt, link)
   if not match then
     for _, e in ipairs(list) do if e[2] >= 30 and mine[e[1].key] then match = "part" end end
   end
+  local parts = {}
   for _, e in ipairs(list) do
     local pct = math.floor(e[2] + 0.5)
     if match and mine[e[1].key] then
       parts[#parts + 1] = ("|cff00ff00[%s %d%%]|r"):format(e[1].name, pct)
-    elseif match == "full" then
-      parts[#parts + 1] = ("|cff888888%s %d%%|r"):format(e[1].name, pct)
-    elseif match then
+    elseif match == "part" then
       parts[#parts + 1] = ("%s%s %d%%|r"):format(e[1].color, e[1].name, pct)
     else
       parts[#parts + 1] = ("|cff888888%s %d%%|r"):format(e[1].name, pct)
@@ -220,11 +282,114 @@ local function compute(tt, link)
   return table.concat(parts, "  "), match
 end
 
+-- 경매장 등 툴팁 없이 판정할 때
+function ns.ItemRoleMatch(lines, link)
+  local st = statsOf(lines)
+  local _, match = judge(st, link)
+  if anyRed(lines) then return "red" end
+  return match
+end
+
+-- 착용 장비 비교 -----------------------------------------------------------------------------
+
+local SLOTS = {
+  INVTYPE_HEAD = { 1 }, INVTYPE_NECK = { 2 }, INVTYPE_SHOULDER = { 3 }, INVTYPE_CHEST = { 5 }, INVTYPE_ROBE = { 5 },
+  INVTYPE_WAIST = { 6 }, INVTYPE_LEGS = { 7 }, INVTYPE_FEET = { 8 }, INVTYPE_WRIST = { 9 }, INVTYPE_HAND = { 10 },
+  INVTYPE_FINGER = { 11, 12 }, INVTYPE_TRINKET = { 13, 14 }, INVTYPE_CLOAK = { 15 },
+  INVTYPE_WEAPON = { 16 }, INVTYPE_WEAPONMAINHAND = { 16 }, INVTYPE_2HWEAPON = { 16 },
+  INVTYPE_WEAPONOFFHAND = { 17 }, INVTYPE_SHIELD = { 17 }, INVTYPE_HOLDABLE = { 17 },
+  INVTYPE_RANGED = { 18 }, INVTYPE_RANGEDRIGHT = { 18 }, INVTYPE_THROWN = { 18 }, INVTYPE_RELIC = { 18 },
+}
+
+local scanner
+local function equippedLines(slot)
+  if C_TooltipInfo and C_TooltipInfo.GetInventoryItem then
+    local ok, data = pcall(C_TooltipInfo.GetInventoryItem, "player", slot)
+    if ok and data then return linesFromData(data) end
+  end
+  if not scanner then
+    scanner = CreateFrame("GameTooltip", "QoLKitRoleScanner", nil, "GameTooltipTemplate")
+  end
+  scanner:SetOwner(UIParent, "ANCHOR_NONE")
+  scanner:ClearLines()
+  if not scanner:SetInventoryItem("player", slot) then return nil end
+  return linesFromTooltip(scanner)
+end
+
+local function equipLocOf(link)
+  local getInfo = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  local ok, _, _, _, loc = pcall(getInfo, link)
+  return ok and loc or nil
+end
+
+-- 돌려줌: 이 템 점수, 비교 대상 점수(nil = 빈 칸), 비교 대상 설명
+local function compareWithEquipped(st, link)
+  local loc = equipLocOf(link)
+  local slots = loc and SLOTS[loc]
+  if not slots then return nil end
+  local mineScore, role = myScore(st)
+  local function slotScore(slot)
+    local id = GetInventoryItemLink("player", slot)
+    if not id then return nil, nil end
+    if id == link then return false end                    -- 지금 그걸 끼고 있음
+    local lines = equippedLines(slot)
+    if not lines then return nil, nil end
+    return (myScore(statsOf(lines))), id
+  end
+  local target, what
+  if loc == "INVTYPE_2HWEAPON" then
+    local a, al = slotScore(16)
+    local b = slotScore(17)
+    if a == false then return nil end
+    if a or b then target, what = (a or 0) + (b or 0), (b and "주·보조 무기 합" or "주무기") end
+  elseif #slots == 2 then
+    local a, al = slotScore(slots[1])
+    local b, bl = slotScore(slots[2])
+    if a == false or b == false then return nil end
+    if a == nil or b == nil then
+      target, what = nil, "빈 칸"                          -- 둘 중 하나 비어 있음
+    else
+      target = math.min(a, b)
+      what = "둘 중 약한 쪽"
+    end
+  else
+    local a = slotScore(slots[1])
+    if a == false then return nil end
+    target, what = a, nil
+  end
+  return mineScore, target, what, role
+end
+
+local function verdictLine(mineScore, target, what, role)
+  local who = ROLE_NAME[role] or "내 역할"
+  if target == nil then
+    return "|TInterface\\RaidFrame\\ReadyCheck-Ready:16|t |cff00ff00착용 칸이 비어 있음 (끼면 이득)|r", ("|cffaaaaaa%s 점수 %d|r"):format(who, mineScore)
+  end
+  local diff = mineScore - target
+  local base = math.max(math.abs(target), 1)
+  local pct = diff / base * 100
+  local tail = ("|cffaaaaaa%s 점수: 이 템 %d / 착용 중%s %d|r"):format(who, mineScore, what and ("(" .. what .. ")") or "", target)
+  if math.abs(pct) < 3 then
+    return "|TInterface\\RaidFrame\\ReadyCheck-Waiting:16|t |cffffd100지금 장비와 비슷함|r", tail
+  elseif diff > 0 then
+    return ("|TInterface\\Buttons\\Arrow-Up-Up:16|t |cff00ff00지금 장비보다 좋음 +%d%%|r"):format(math.floor(pct + 0.5)), tail
+  else
+    return ("|TInterface\\Buttons\\Arrow-Down-Up:16|t |cffff4040지금 장비보다 나쁨 %d%%|r"):format(math.floor(pct - 0.5)), tail
+  end
+end
+
+-- 툴팁 -----------------------------------------------------------------------------------------
+
 local function isEquip(link)
   local fn = (C_Item and C_Item.IsEquippableItem) or IsEquippableItem
   if not fn then return true end
   local ok, v = pcall(fn, link)
   return ok and v
+end
+
+local function isCompareTooltip(tt)
+  local n = tt:GetName() or ""
+  return n:find("^ShoppingTooltip") or n:find("ComparisonTooltip")
 end
 
 local function onItem(tt)
@@ -233,23 +398,95 @@ local function onItem(tt)
   local ok, _, link = pcall(tt.GetItem, tt)
   if not ok or type(link) ~= "string" or (issecretvalue and issecretvalue(link)) then return end
   if not isEquip(link) then return end
-  local text, match = compute(tt, link)
-  if not text then return end
-  if unusable(tt) then
-    tt:AddLine("|cff888888용도:|r " .. text)
-    tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t |cffff4040착용할 수 없음 (빨간 글 참고)|r")
-  elseif match == "full" then
-    tt:AddLine(" ")
-    tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-Ready:16|t |cff00ff00내 캐릭터에 맞는 장비|r")
-    tt:AddLine("용도: " .. text)
-  elseif match == "part" then
-    tt:AddLine("|cffffd100용도:|r " .. text)
-    tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t |cffffd100일부 맞음 (주 용도는 다른 역할)|r")
-  else
-    tt:AddLine("|cff888888용도:|r " .. text)
-    tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t |cffff7070내 역할 장비 아님|r")
+  local lines = linesFromTooltip(tt)
+  local st = statsOf(lines)
+  local text, match = judge(st, link)
+  local red = anyRed(lines)
+  local compare = isCompareTooltip(tt)
+  if text then
+    if red then
+      tt:AddLine("|cff888888용도:|r " .. text)
+      tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t |cffff4040착용할 수 없음 (빨간 글 참고)|r")
+    elseif match == "full" then
+      tt:AddLine(" ")
+      tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-Ready:16|t |cff00ff00내 캐릭터에 맞는 장비|r")
+      tt:AddLine("용도: " .. text)
+    elseif match == "part" then
+      tt:AddLine("|cffffd100용도:|r " .. text)
+      tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t |cffffd100일부 맞음 (주 용도는 다른 역할)|r")
+    else
+      tt:AddLine("|cff888888용도:|r " .. text)
+      tt:AddLine("|TInterface\\RaidFrame\\ReadyCheck-NotReady:14|t |cffff7070내 역할 장비 아님|r")
+    end
+  end
+  if compare then
+    -- 옆에 같이 뜨는 "착용 중" 툴팁: 점수만
+    local s, role = myScore(st)
+    tt:AddLine(("|cffaaaaaa%s 점수 %d|r"):format(ROLE_NAME[role] or "내 역할", s))
+  elseif not red then
+    local mineScore, target, what, role = compareWithEquipped(st, link)
+    if mineScore then
+      local head, tail = verdictLine(mineScore, target, what, role)
+      tt:AddLine(" ")
+      tt:AddLine(head)
+      tt:AddLine(tail)
+    end
   end
   tt:Show()
+end
+
+-- 경매장: 목록 줄마다 내 역할 템이면 초록 띠, 착용 불가면 빨간 띠 -------------------------------
+
+local function linesForKey(itemKey)
+  if not (itemKey and itemKey.itemID and C_TooltipInfo) then return nil end
+  local data
+  if C_TooltipInfo.GetItemKey then
+    local ok, d = pcall(C_TooltipInfo.GetItemKey, itemKey.itemID, itemKey.itemLevel or 0, itemKey.itemSuffix or 0, itemKey.requiredLevel or 0)
+    if ok then data = d end
+  end
+  if not data and C_TooltipInfo.GetItemByID then
+    local ok, d = pcall(C_TooltipInfo.GetItemByID, itemKey.itemID)
+    if ok then data = d end
+  end
+  return data and linesFromData(data)
+end
+
+local function paintRow(row, elementData)
+  if not row.qkRole then
+    -- 줄 전체 옅은 색 + 왼쪽 굵은 띠 (가격 칸과 안 겹치게 글자는 안 씀)
+    row.qkRole = row:CreateTexture(nil, "OVERLAY")
+    row.qkRole:SetAllPoints()
+    row.qkBar = row:CreateTexture(nil, "OVERLAY")
+    row.qkBar:SetPoint("TOPLEFT"); row.qkBar:SetPoint("BOTTOMLEFT"); row.qkBar:SetWidth(4)
+  end
+  row.qkRole:Hide(); row.qkBar:Hide()
+  local function paint(r, g, b, a)
+    row.qkRole:SetColorTexture(r, g, b, a); row.qkRole:Show()
+    row.qkBar:SetColorTexture(r, g, b, 0.9); row.qkBar:Show()
+  end
+  if not ns.Enabled("itemrole") then return end
+  local key = type(elementData) == "table" and elementData.itemKey
+  if not key then return end
+  local okI, _, _, _, _, _, classID = pcall((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, key.itemID)
+  if not okI or (classID ~= 2 and classID ~= 4) then return end   -- 무기·방어구만
+  local lines = linesForKey(key)
+  if not lines or #lines == 0 then return end
+  local _, _, link = pcall(C_Item.GetItemInfo, key.itemID)
+  local m = ns.ItemRoleMatch(lines, type(link) == "string" and link or nil)
+  if m == "full" then paint(0, 1, 0, 0.18)          -- 초록: 내 역할
+  elseif m == "part" then paint(1, 0.8, 0, 0.12)    -- 노랑: 일부
+  elseif m == "red" then paint(1, 0, 0, 0.12)       -- 빨강: 착용 불가
+  end
+end
+
+local ahHooked = false
+local function hookAuction()
+  if ahHooked or not AuctionHouseFrame then return end
+  local list = AuctionHouseFrame.BrowseResultsFrame and AuctionHouseFrame.BrowseResultsFrame.ItemList
+  local box = list and list.ScrollBox
+  if not (box and ScrollUtil and ScrollUtil.AddInitializedFrameCallback) then return end
+  ahHooked = true
+  ScrollUtil.AddInitializedFrameCallback(box, function(_, row, elementData) pcall(paintRow, row, elementData) end, AuctionHouseFrame, true)
 end
 
 local hooked = false
@@ -263,6 +500,11 @@ local function hook()
       if t then pcall(t.HookScript, t, "OnTooltipSetItem", function(self) pcall(onItem, self) end) end
     end
   end
+  local ev = CreateFrame("Frame")
+  ev:RegisterEvent("ADDON_LOADED")
+  ev:RegisterEvent("AUCTION_HOUSE_SHOW")
+  ev:SetScript("OnEvent", function() pcall(hookAuction) end)
+  pcall(hookAuction)
 end
 
 SLASH_QOLKITROLE1 = "/용도"
@@ -289,7 +531,7 @@ end
 ns.AddModule({
   key = "itemrole",
   title = "장비 용도 표시",
-  desc = "장비에 마우스를 올리면 어느 직업군 템인지 비율로 (예: 힐러 60% · 캐스터 40%). 내 역할과 맞으면 초록 '내 캐릭터에 맞는 장비', 아니면 회색 + 빨간 표시. 내 역할은 특성(제일 많이 찍은 계열)·직업으로 정하고, " .. ns.KEY .. "/용도|r 로 직접 지정.",
+  desc = "장비에 마우스를 올리면 어느 직업군 템인지 비율로 (예: 힐러 60% · 캐스터 40%). 내 역할과 맞으면 초록 '내 캐릭터에 맞는 장비', 아니면 회색 + 빨간 표시. 지금 낀 장비보다 좋은지 나쁜지 %로. 경매장 목록에서 내 역할 템은 초록 띠. 내 역할은 특성(제일 많이 찍은 계열)·직업으로 정하고, " .. ns.KEY .. "/용도|r 로 직접 지정.",
   help = "장비 툴팁에 탱커/근접/원거리/캐스터/힐러 비율",
   onEnable = hook,          -- 훅은 한 번만 걸고, 끄면 ns.Enabled 로 건너뛴다
   onDisable = function() end,
