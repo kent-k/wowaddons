@@ -66,3 +66,4 @@ addons/DungeonNav/DungeonNav.lua   던전 퀘스트 목록 패널 추가
 ## v0.9.18
 - 다음 정류장에서 내리기 (`Taxi.lua`): `UnitOnTaxi` 동안 버튼, `TaxiRequestEarlyLanding()` (보호 안 됨). 경로 이름은 `TakeTaxiNode` 를 hooksecurefunc 해서 `GetNumRoutes`·`TaxiGetNodeSlot`·`TaxiNodeName`. 아이디어 MeioNextStop(MIT).
 - 희귀 몹 알림 (`Rares.lua`): 이름표·대상·마우스오버의 `UnitClassification` 이 rare/rareelite 면 경보음·RaidNotice·채팅 위치, 전투 밖이면 SecureActionButton(macro /target) [대상 잡기]. 기록 QoLKitDB.rares, `/희귀`. 같은 몹 5분에 한 번. 아이디어 MeioRares(MIT).
+- 장비 용도 (`Role.lua`): 아이템 툴팁 줄(+힘, 착용 효과: 치유량·주문 피해·전투력·치명타·적중·방어 숙련·회피·무기 막기·방패 막기·5초마다 마나)을 읽어 능력치 × 역할 가중치로 탱커/근접/원거리 물리/캐스터/힐러 점수, 10% 이상만 표시. 종류 힌트(마법봉·활·총·석궁·지팡이·방패·판금·보조장비). 내 역할 = `/용도` 직접 지정 > 특성(GetTalentTabInfo 최다 계열, 5점 이상) > 직업 기본. 1위 역할이 내 역할이면 초록 "내 캐릭터에 맞는 장비", 30%↑ 역할 중 하나면 "일부 맞음", 아니면 회색+"내 역할 장비 아님". 툴팁에 빨간 글이 있으면 "착용할 수 없음".
