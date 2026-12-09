@@ -1,0 +1,29 @@
+## Interface: 16001
+## Title: 채집용 큰 미니맵 |cffaaaaaa(FarmMode Forever)|r
+## Notes: /farm 한 번에 미니맵을 화면 가운데 크게(반투명, 클릭은 뒤로 통과). 약초·광석 찾기를 몇 초마다 번갈아 켜 줌. 남이 만든 애드온(paradosi, MIT). 게임에서 /farm
+## X-Usage-1: /farm — 채집 모드 켜기·끄기: 미니맵이 화면 가운데 크게, 끄면 원래 자리·크기로 정확히 돌아감
+## X-Usage-2: 약초 채집과 채광이 둘 다 있으면 '약초 찾기'와 '광물 찾기'를 몇 초마다 번갈아 켭니다 (전투·정지 중엔 기다림)
+## X-Usage-3: 지도 위 클릭은 뒤의 약초·몹으로 통과. Alt 를 누른 채로 끌기·확대
+## X-Usage-4: 탈것을 타면 자동으로 켜기, 던전·도시에서 숨기기 등은 설정(미니맵 버튼·애드온 묶음 버튼)에서. 화면 글자는 영어
+## X-Usage-5: 남이 만든 애드온입니다 (paradosi, MIT)
+## X-Since: 0.9.26
+## X-Vendor: paradosi/FarmMode-Forever v1.1.1 (MIT) — tools/vendor/vendor.py
+## Author: paradosi-Dreamscythe
+## Version: 1.1.1
+## X-Website: https://github.com/paradosi/FarmMode-Forever
+## X-Curse-Project-ID: 1834614
+## X-Wago-ID: 56nbM569
+## Category-enUS: Map & Minimap
+## IconTexture: Interface\AddOns\FarmModeForever\media\textures\logo
+## SavedVariables: FarmModeForeverDB
+## AddonCompartmentFunc: FarmModeForever_OnCompartmentClick
+
+Theme.lua
+Widgets.lua
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+MinimapButton.lua
+Core.lua
+Options.lua

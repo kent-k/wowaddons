@@ -85,6 +85,43 @@ VENDORS = [
         "extra": ["KLearn.lua", "KLevel.lua"],   # tools/vendor/extra/ForeverQuestPins/ — 우리가 덧붙인 보정 파일
     },
     {
+        "name": "GatherLite", "repo": "Wuild/GatherLite", "tag": "8.2.0", "license": "GPL-3.0 (원래 코드 MIT)", "since": "0.9.26",
+        "title": "채집 지도 |cffaaaaaa(GatherLite)|r",
+        "notes": "약초·광석·상자·낚시터 위치 2만 6천 곳을 지도와 미니맵에, 지역별 채집 경로 자동 계산. 한국어 지원. 남이 만든 애드온(Wuild, GPLv3/MIT). 게임에서 /gather",
+        "usage": [
+            "설치하면 큰 지도·미니맵에 이미 알려진 약초·광석·상자 위치가 아이콘으로 나옵니다 (내가 캔 곳도 계속 쌓임)",
+            "/gather — 창: 왼쪽에서 자원(예: 구리 광맥)을 고르면 위치와 필요한 숙련도, [지역 경로 만들기] = 그 지역을 도는 경로",
+            "큰 지도 아래 GatherLite 버튼: 왼쪽 클릭 = 자원 목록, 오른쪽 클릭 = 지도에 보일 종류 고르기",
+            "/gathergps — 방향 안내, /gatherhud — 화면 가운데 둥근 채집 표시 (단축키는 키 설정 > GatherLite)",
+            "낚시: 물고기 25종의 잡히는 곳 검색. 남이 만든 애드온입니다 (Wuild). 한국어 지원",
+        ],
+    },
+    {
+        "name": "FarmModeForever", "repo": "paradosi/FarmMode-Forever", "tag": "v1.1.1", "license": "MIT", "since": "0.9.26",
+        "title": "채집용 큰 미니맵 |cffaaaaaa(FarmMode Forever)|r",
+        "notes": "/farm 한 번에 미니맵을 화면 가운데 크게(반투명, 클릭은 뒤로 통과). 약초·광석 찾기를 몇 초마다 번갈아 켜 줌. 남이 만든 애드온(paradosi, MIT). 게임에서 /farm",
+        "usage": [
+            "/farm — 채집 모드 켜기·끄기: 미니맵이 화면 가운데 크게, 끄면 원래 자리·크기로 정확히 돌아감",
+            "약초 채집과 채광이 둘 다 있으면 '약초 찾기'와 '광물 찾기'를 몇 초마다 번갈아 켭니다 (전투·정지 중엔 기다림)",
+            "지도 위 클릭은 뒤의 약초·몹으로 통과. Alt 를 누른 채로 끌기·확대",
+            "탈것을 타면 자동으로 켜기, 던전·도시에서 숨기기 등은 설정(미니맵 버튼·애드온 묶음 버튼)에서. 화면 글자는 영어",
+            "남이 만든 애드온입니다 (paradosi, MIT)",
+        ],
+    },
+    {
+        "name": "SkillUpForever", "repo": "cjber/skillup-forever", "tag": "v1.9.5", "license": "GPL-3.0", "since": "0.9.26",
+        "title": "전문기술 숙련도 올리기 |cffaaaaaa(SkillUp Forever)|r",
+        "notes": "전문기술 창 제조법마다 숙련도 오를 확률·색 구간·비용, 목표 숙련도까지 경로·장보기 목록. 한국어 지원. 남이 만든 애드온(cjber, GPLv3). 게임에서 /skillup",
+        "usage": [
+            "전문기술 창을 열면 바로 보입니다: 제조법 옆에 숙련도 오를 확률과 비용, 툴팁에 주황·노랑·초록·회색 구간",
+            "옆 창: 목표 숙련도까지 만들 것·훈련사 방문·재료 (경로), 모자란 재료 장보기 목록, 만들 수 있는 장비, 음식·버프",
+            "필터 메뉴 맨 아래: 시작 숙련도·확률·싼 순서로 정렬, 안 배운 제조법도 보기",
+            "가격은 경매장 검색을 하거나 Auctionator 가 있어야 나옵니다. 약초·광석 툴팁의 필요 숙련도는 한국어 게임에서 안 나올 수 있음",
+            "/skillup — 설정. 남이 만든 애드온입니다 (cjber, GPLv3). 한국어 지원",
+        ],
+        "keep": ["SkillUpForever.toc", "Core", "Data", "Integrations", "Locales", "UI", "media", "LICENSE"],
+    },
+    {
         "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip",
         "tag": "v1.1.7", "license": "GPL-3.0", "raw": True,     # 릴리스 압축 파일은 이미 배포본: 통째로
         "title": "퀘스트 데이터 |cffaaaaaa(QuestieDB)|r",

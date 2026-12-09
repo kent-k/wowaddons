@@ -1,0 +1,84 @@
+## Interface: 16001
+## Title: 전문기술 숙련도 올리기 |cffaaaaaa(SkillUp Forever)|r
+## Notes: 전문기술 창 제조법마다 숙련도 오를 확률·색 구간·비용, 목표 숙련도까지 경로·장보기 목록. 한국어 지원. 남이 만든 애드온(cjber, GPLv3). 게임에서 /skillup
+## X-Usage-1: 전문기술 창을 열면 바로 보입니다: 제조법 옆에 숙련도 오를 확률과 비용, 툴팁에 주황·노랑·초록·회색 구간
+## X-Usage-2: 옆 창: 목표 숙련도까지 만들 것·훈련사 방문·재료 (경로), 모자란 재료 장보기 목록, 만들 수 있는 장비, 음식·버프
+## X-Usage-3: 필터 메뉴 맨 아래: 시작 숙련도·확률·싼 순서로 정렬, 안 배운 제조법도 보기
+## X-Usage-4: 가격은 경매장 검색을 하거나 Auctionator 가 있어야 나옵니다. 약초·광석 툴팁의 필요 숙련도는 한국어 게임에서 안 나올 수 있음
+## X-Usage-5: /skillup — 설정. 남이 만든 애드온입니다 (cjber, GPLv3). 한국어 지원
+## X-Since: 0.9.26
+## X-Vendor: cjber/skillup-forever v1.9.5 (GPL-3.0) — tools/vendor/vendor.py
+## Dependencies: ForeverCore
+## X-Forever-Core: v1.9.0
+## Notes-deDE: Benötigte Fertigkeit, Farbschwellen und Chance auf Fertigkeitspunkt für jedes Rezept im Berufsfenster.
+## Notes-esES: Habilidad requerida, umbrales de color y probabilidad de subida para cada receta en la ventana de profesiones.
+## Notes-esMX: Habilidad requerida, umbrales de color y probabilidad de subida para cada receta en la ventana de profesiones.
+## Notes-frFR: Compétence requise, seuils de couleur et chance de gain pour chaque recette dans la fenêtre des métiers.
+## Notes-koKR: 전문 기술 창의 모든 제조법에 요구 숙련도, 색상 구간, 숙련도 상승 확률을 표시합니다.
+## Notes-ptBR: Perícia necessária, limiares de cor e chance de ponto de perícia para cada receita na janela de profissões.
+## Notes-ruRU: Требуемый навык, цветовые пороги и шанс повышения навыка для каждого рецепта в окне профессий.
+## Notes-zhCN: 在专业窗口中为每个配方显示所需技能、颜色分界点和技能提升几率。
+## Notes-zhTW: 在專業技能視窗中為每個配方顯示所需技能、顏色分界點和技能提升機率。
+## Author: cjber
+## Version: 1.9.5
+## Category: Professions
+## X-License: GPL-3.0-or-later
+## X-Website: https://github.com/cjber/skillup-forever
+## X-Donate: https://github.com/sponsors/cjber
+## X-Curse-Project-ID: 1705762
+## X-Wago-ID: aNerqn62
+## SavedVariables: SkillUpForeverDB
+## OptionalDeps: Auctionator, TradeSkillMaster, TomTom, Syndicator, ShortestPathForever, QuestieDB, Questie, AtlasLootClassic
+## IconTexture: Interface\AddOns\SkillUpForever\media\Icon
+## X-Forever-Icon: Interface\Icons\INV_Scroll_03
+## AddonCompartmentFunc: SkillUpForever_OnAddonCompartmentClick
+
+Core\ForeverRequire.lua
+Core\Require.lua
+Locales\enUS.lua
+Locales\deDE.lua
+Locales\esES.lua
+Locales\esMX.lua
+Locales\frFR.lua
+Locales\koKR.lua
+Locales\ptBR.lua
+Locales\ruRU.lua
+Locales\zhCN.lua
+Locales\zhTW.lua
+Data\Thresholds.lua
+Data\Vendor.lua
+Data\Recipes.lua
+Data\Trainer.lua
+Data\Sources.lua
+Data\Credits.lua
+Core\Model.lua
+Core\Changes.lua
+Core\Live.lua
+Core\Plan.lua
+Core\Gear.lua
+Core\Buffs.lua
+Core\Core.lua
+Core\Stats.lua
+Integrations\Questie.lua
+Integrations\AtlasLoot.lua
+Integrations\Catalogue.lua
+Integrations\Prices.lua
+UI\Art.lua
+UI\Settings.lua
+UI\Tooltip.lua
+UI\DetailsBar.lua
+UI\RecipeList.lua
+Integrations\Sources.lua
+UI\List.lua
+UI\PageParts.lua
+UI\Pages.lua
+UI\Route.lua
+UI\Gear.lua
+UI\Buffs.lua
+UI\Shopping.xml
+UI\Shopping.lua
+UI\ShoppingList.lua
+UI\AuctionSearch.lua
+Integrations\Trainer.lua
+Core\API.lua
+Core\Report.lua

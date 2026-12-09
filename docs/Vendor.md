@@ -11,10 +11,20 @@
 | Fellowstep | github.com/JTensai/Fellowstep | v0.6.0 | MIT | 파티 퀘스트 진행. 파티원도 깔아야 함 |
 | MeioAutoRank | github.com/MeioNeiz/MeioAutoRank | v1.2.0 | MIT | 새 랭크를 배우면 단축바 교체 (보안 단축바 조작이라 검증된 원본) |
 | ForeverQuestPins | github.com/TylerAkins/forever-quest-pins | v1.3.0 | GPL-3.0 | 받을 수 있는 퀘스트 시작 위치·NPC 툴팁·이름표 아이콘·퀘스트 찾기. QuestieDB 필요 |
+| GatherLite | github.com/Wuild/GatherLite | 8.2.0 | GPL-3.0 (원래 코드 MIT) | 채집 지도. 약초·광석·상자 위치 2만 6천 곳(objectID 기준), 지역 경로, 낚시. 한국어 노드 이름(koKR) 있음 — 채집 후보 중 유일 |
+| FarmModeForever | github.com/paradosi/FarmMode-Forever | v1.1.1 | MIT | /farm 큰 미니맵 + 약초·광석 찾기 번갈아 켜기 (주문 번호 기준이라 언어 무관) |
+| SkillUpForever | github.com/cjber/skillup-forever | v1.9.5 | GPL-3.0 | 전문기술 창에 숙련도 확률·색 구간·비용, 숙련도 경로·장보기. 한국어 화면(koKR). types·tests·tools 는 안 넣음(keep) |
 | QuestieDB | github.com/Questie/QuestieDB 릴리스 Forever zip | v1.1.7 | GPL-3.0 | Fellowstep·ForeverQuestPins 가 쓰는 퀘스트 데이터 (약 38MB) |
 
 업데이트: vendor.py 의 tag 를 바꾸고 `python -I tools/vendor/vendor.py [이름]` → 커밋 → 릴리스.
-화면 글자: LastBreathForever·ForeverQuestPins 는 한국어, 나머지는 영어. X-Since: 처음 넣은 4개 0.9.17, MeioAutoRank·ForeverQuestPins 0.9.18 (vendor.py 의 since).
+화면 글자: LastBreathForever·ForeverQuestPins·GatherLite·SkillUpForever 는 한국어, 나머지는 영어. X-Since: 처음 넣은 4개 0.9.17, MeioAutoRank·ForeverQuestPins 0.9.18, GatherLite·FarmModeForever·SkillUpForever 0.9.26 (vendor.py 의 since).
+
+### 못 넣은 인기 애드온 (2026-12-09 조사)
+CurseForge 포에버 인기 상위(Questie·Auctionator·DBM·Details·RareScanner·Leatrix Plus·Bagnon 등)는 대부분 다시 배포할 수 없다:
+DBM·Details = All Rights Reserved, Bagnon·BigWigs·HandyNotes·BugSack·CraftInfoAnywhere = 라이선스 파일 없음, Auctionator = GitHub 저장소 없음, Leatrix = ARR.
+Questie 는 GPLv3 지만 받을 수 있는 퀘스트(ForeverQuestPins)·퀘스트 비서와 지도 표시가 겹친다. 이런 건 CurseForge 앱으로 직접 설치.
+채집·전문기술 후보 중 Blackthornes Tradeskills·ForeverArtisan = ARR, NodeSight = 라이선스 없음. GatherMate2(GPLv2)는 저장소에 한국어 노드 이름이 없고 데이터가 별도 애드온이라 GatherLite 로.
+Better Tracking(MIT)은 FarmMode 의 번갈아 켜기와 겹쳐 뺌.
 
 ## 덧붙인 파일 (extra)
 

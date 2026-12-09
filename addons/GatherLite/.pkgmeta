@@ -1,0 +1,14 @@
+package-as: GatherLite
+
+enable-nolib-creation: no
+
+ignore:
+    - .env
+    - .env.*
+    - .github
+    - dist
+    - tools
+    - .wowhead-cache
+    - README.md
+    - gatherlite-banner.jpg
+    - gatherlite-elwynn-forever.png

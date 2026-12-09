@@ -1,0 +1,42 @@
+## Interface: 16001
+## Title: 채집 지도 |cffaaaaaa(GatherLite)|r
+## Notes: 약초·광석·상자·낚시터 위치 2만 6천 곳을 지도와 미니맵에, 지역별 채집 경로 자동 계산. 한국어 지원. 남이 만든 애드온(Wuild, GPLv3/MIT). 게임에서 /gather
+## X-Usage-1: 설치하면 큰 지도·미니맵에 이미 알려진 약초·광석·상자 위치가 아이콘으로 나옵니다 (내가 캔 곳도 계속 쌓임)
+## X-Usage-2: /gather — 창: 왼쪽에서 자원(예: 구리 광맥)을 고르면 위치와 필요한 숙련도, [지역 경로 만들기] = 그 지역을 도는 경로
+## X-Usage-3: 큰 지도 아래 GatherLite 버튼: 왼쪽 클릭 = 자원 목록, 오른쪽 클릭 = 지도에 보일 종류 고르기
+## X-Usage-4: /gathergps — 방향 안내, /gatherhud — 화면 가운데 둥근 채집 표시 (단축키는 키 설정 > GatherLite)
+## X-Usage-5: 낚시: 물고기 25종의 잡히는 곳 검색. 남이 만든 애드온입니다 (Wuild). 한국어 지원
+## X-Since: 0.9.26
+## X-Vendor: Wuild/GatherLite 8.2.0 (GPL-3.0 (원래 코드 MIT)) — tools/vendor/vendor.py
+## Author: Wuild
+## X-License: GPL-3.0-or-later distribution; includes MIT-licensed original code
+## Version: 8.2.0
+## X-Curse-Project-ID: 334918
+## X-Wago-ID: O67jQPN3
+## OptionalDeps: Ace3, LibStub, LibDataBroker-1.1, LibDBIcon-1.0, HereBeDragons, MBB
+## SavedVariables: GatherLiteSettings
+## SavedVariablesPerCharacter: GatherLiteConfigCharacter
+
+scripts\embeds.xml
+plugins\database\database.lua
+plugins\database\data\forever.lua
+plugins\routes\planner.lua
+plugins\routes\navigation\bootstrap.lua
+plugins\routes\navigation\vendor\Nav\Nav.xml
+plugins\routes\navigation\vendor\Routing\PathGrid.lua
+plugins\routes\navigation\vendor\Routing\Path.lua
+plugins\routes\navigation\ground.lua
+plugins\routes\routes.lua
+plugins\routes\overlays.lua
+plugins\fishing\data.lua
+plugins\fishing\names.lua
+plugins\fishing\maps.lua
+scripts\ui.lua
+scripts\maps\reveal-data.lua
+scripts\maps\reveal.lua
+scripts\maps\zoom.lua
+scripts\map.xml
+scripts\maps\controller-input.lua
+scripts\maps\controller.lua
+scripts\window.lua
+scripts\maps\onboarding.lua
