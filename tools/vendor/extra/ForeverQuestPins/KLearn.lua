@@ -1,7 +1,8 @@
 -- 우리가 덧붙인 파일 (wowaddons tools/vendor/extra, GPL-3.0-or-later — 원본과 같은 라이선스).
 -- 퀘스트 데이터(QuestieDB, 클래식 기준)와 포에버 실제 퀘스트가 어긋나는 것을 NPC 와 말을 걸어 본 결과로 바로잡는다.
 --  1) 지도엔 있는데 실제로 없는 퀘스트: NPC 와 대화했는데 데이터상 그 NPC 가 줄 퀘스트를 안 주면
---     그 캐릭터에서 숨긴다 ("npc-not-offered"). 레벨이 오르거나 선행 퀘스트를 끝내면 다시 보인다.
+--     그 캐릭터에서 숨긴다 ("npc-not-offered"). 3레벨 오르거나 선행 퀘스트를 끝내면 다시 보인다
+--     (데이터상 레벨 조건은 이미 넘었는데도 안 준 것이라, 한 레벨 올랐다고 다시 띄우면 또 헛걸음한다).
 --  2) 실제로 있는데 지도에 없는 퀘스트: NPC 가 준 퀘스트 위치를 저장해 다음 접속에도 지도에 남긴다
 --     (원본은 이번 접속 동안만 기억함). 퀘스트 인사 창(QUEST_GREETING)에서 준 퀘스트도 기억한다 (원본은 빠뜨림).
 -- 저장: ForeverQuestPinsDB.kLearn = { offers = {[퀘스트]={npc,지도,x,y}}, notOffered = {[캐릭터]={[퀘스트]=레벨}} }
@@ -39,11 +40,14 @@ end
 
 -- 1) 안 주는 퀘스트 숨기기 -----------------------------------------------------------
 
+local RECHECK_LEVELS = 3
+
 local function NotOffered(questID)
     local b = CharBucket(false)
     local lvl = b and b[questID]
     if not lvl then return false end
-    if lvl ~= PlayerLevel() then          -- 레벨이 바뀌면 다시 확인할 때까지 보여 준다
+    local me = PlayerLevel()
+    if me and (me < lvl or me >= lvl + RECHECK_LEVELS) then   -- 3레벨 오르면 다시 확인해 보도록 보여 준다
         b[questID] = nil
         return false
     end
@@ -273,5 +277,5 @@ SlashCmdList.KQUESTLEARN = function(msg)
         local title = ns.GetQuestTitle and ns.GetQuestTitle(questID, true)
         print(("   숨김: %s (%d)"):format(title or "?", questID))
     end
-    print("   |cffaaaaaa/퀘핀 레벨 20 30|r 이 레벨대 퀘스트만 (지도 위 버튼으로도) · |cffaaaaaa/퀘핀 지우기|r 숨김 모두 풀기 · |cffaaaaaa/fqp why 번호|r 퀘스트가 왜 보이는지/숨었는지 · |cffaaaaaa/fqp trivial|r 낮은 레벨(회색) 퀘스트 끄기·켜기")
+    print("   |cffaaaaaa/퀘핀 레벨 20 30|r 이 레벨대 퀘스트만 (지도 위 버튼으로도) · |cffaaaaaa/퀘핀 지우기|r 숨김 모두 풀기 · |cffaaaaaa/퀘핀 확인 번호|r 게임이 그 퀘스트를 받을 수 있다고 하는지 · |cffaaaaaa/fqp why 번호|r 퀘스트가 왜 보이는지/숨었는지 · |cffaaaaaa/fqp trivial|r 낮은 레벨(회색) 퀘스트 끄기·켜기")
 end
