@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -69,3 +69,5 @@ function A.DropChance(npcID, itemID)
 	local chance = type(rates) == "table" and type(rates.GetData) == "function" and rates:GetData(npcID, itemID)
 	return type(chance) == "number" and chance > 0 and chance or nil
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

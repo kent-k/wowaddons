@@ -1,14 +1,18 @@
--- Machine translated (2026-10-16); corrections welcome: https://github.com/cjber/skillup-forever/issues/new?template=translation.yml
+local ForeverCoreHostChunk = function(...) -- Machine translated (2026-10-16); corrections welcome: https://github.com/cjber/skillup-forever/issues/new?template=translation.yml
 local _, ns = ...
 if GetLocale() ~= "ruRU" then
 	return
 end
 local L = ns.L
+L["The reagent search stays out of a linked profession window."] =
+	"Поиск реагентов больше не появляется в чужом окне профессии по ссылке." -- mt
+L["Show money beside each recipe. Turning this off keeps prices in the recipe tooltip."] =
+	"Показывать деньги рядом с каждым рецептом. Если выключить, цены останутся в подсказке рецепта." -- mt
+L["Show prices on recipe rows"] = "Показывать цены в строках рецептов" -- mt
+L["Show recipe tooltip on hover"] = "Показывать подсказку рецепта при наведении" -- mt
+L["Show the SkillUp tooltip beside the Professions window when hovering a recipe. Turn it off to keep the reagents clear."] =
+	"Показывать подсказку SkillUp рядом с окном профессий при наведении на рецепт. Выключите, чтобы не закрывать реагенты." -- mt
 
-L["%d %s"] = "%d %s"
-L["%d crafts to %d, %s"] = "%d созд. до %d, %s"
-L["%d crafts to %d, %s, at %s"] = "%d созд. до %d, %s, у: %s"
-L["%d more"] = "еще %d"
 L["%d of %d"] = "%d из %d"
 L["%d reagents have no price"] = "У %d реагентов нет цены"
 L["%d to %d"] = "%d–%d"
@@ -34,8 +38,8 @@ L["/skillup unskip <recipe ID> shows one again, /skillup unskip all every one."]
 	"/skillup unskip <recipe ID> возвращает один рецепт, /skillup unskip all — все."
 L["A Reagents tab on a merchant's window that lists the reagents your tracked routes still need from that merchant and their total cost. Buy them from the merchant's own window."] =
 	"Вкладка «Реагенты» в окне торговца со списком реагентов, которые ещё нужны вашим отслеживаемым маршрутам у этого торговца, и их общей стоимостью. Покупайте их в окне торговца."
-L["A material your professions gather costs what selling it would bring instead of nothing: its auction price after the 5% cut, or its vendor sell price if that is more. Used for the route and the costs on recipe rows. Auction prices need Auctionator or TradeSkillMaster."] =
-	"Материал, который добывают ваши профессии, стоит столько, сколько принесла бы его продажа, а не ноль: цена на аукционе за вычетом 5% комиссии или цена продажи торговцу, если она выше. Учитывается в маршруте и стоимости в строках рецептов. Для цен аукциона нужен Auctionator/TradeSkillMaster."
+L["A material your professions gather costs what selling it would bring instead of nothing: its auction price after the 5% cut, or its vendor sell price if that is more. Used for the route and the costs on recipe rows. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"Материал, который добывают ваши профессии, стоит столько, сколько принесла бы его продажа, а не ноль: цена на аукционе за вычетом 5% комиссии или цена продажи торговцу, если она выше. Учитывается в маршруте и стоимости в строках рецептов. Для цен аукциона нужен Auctionator, TradeSkillMaster, AHDB, Naowh Forever или Forever Ledger."
 L["Keeps the shared Forever tracker where you put it. The grip at its top no longer drags it."] =
 	"Оставляет общий трекер Forever там, где вы его поставили. Ручка сверху больше его не перетаскивает."
 L["Lock the tracker"] = "Закрепить трекер"
@@ -44,8 +48,6 @@ L["AH"] = "Аук."
 L["Add the start of each recipe's difficulty range. This is separate from the skill needed to learn it."] =
 	"Показывает начало диапазона сложности каждого рецепта. Это не навык, нужный для изучения."
 L["Addon"] = "Модификация"
-L["Adventure Guide Forever can plan this quest chain."] =
-	"Adventure Guide Forever может спланировать эту цепочку заданий."
 L["Also for this slot"] = "Еще для этой ячейки"
 L["Annotate trainer recipes"] = "Подсказки к рецептам учителя"
 L["Another craft makes this recipe, not yours."] =
@@ -56,7 +58,6 @@ L["At the %d cap: no trainer teaches the next rank."] =
 L["At the cursor"] = "У курсора"
 L["AtlasLoot is installed but not running: enable it in the AddOns list, or update it if out of date."] =
 	"AtlasLoot установлен, но не работает: включите его в списке модификаций или обновите, если он устарел."
-L["Attach to quest tracker"] = "Прикрепить к списку заданий"
 L["Auction house"] = "Аукционный дом"
 L["Auction price if higher"] = "Цена аукциона, если выше"
 L["Auctionator hasn't seen these reagents yet: scan the auction house with it to price them."] =
@@ -69,11 +70,12 @@ L["Beside the Professions window"] = "Рядом с окном професси�
 L["Buy %d %s"] = "Купить %d %s"
 L["Buy %s"] = "Купить %s" -- mt
 L["Buy %s at %d"] = "Купить %s на %d" -- mt
-L["Buy all"] = "Купить всё"
 L["Buy and read %s at %d"] = "Купить и прочитать %s на %d"
 L["Buy and read %s at %d (level %d)"] = "Купить и прочитать %s на %d (уровень %d)"
 L["Buy reagents"] = "Купить реагенты"
 L["Buy reagents at the auction house"] = "Купить реагенты на аукционе"
+L["Buy these items on the Merchant tab."] =
+	"Купите эти предметы на вкладке «Торговец»." -- mt
 L["Can learn it"] = "Можно изучить"
 L["Cheapest skill-up"] = "Самый дешевый рост навыка"
 L["Chest"] = "Грудь"
@@ -83,6 +85,8 @@ L["Click to craft %d."] = "Щелкните, чтобы создать %d."
 L["Click to open the recipe."] = "Щелкните, чтобы открыть рецепт."
 L["Click to show a recipe again."] = "Щелкните, чтобы вернуть рецепт."
 L["Close"] = "Закрыть"
+L["Compare the lowest known crafting cost per item with its Auctionator price after the 5% cut."] =
+	"Сравнивает наименьшую известную стоимость изготовления одного предмета с его ценой по данным Auctionator за вычетом комиссии 5%." -- mt
 L["Complete %s at %d"] = "Выполнить %s на %d"
 L["Complete %s at %d (level %d)"] = "Выполнить %s на %d (уровень %d)"
 L["Complete %s first: you're at your cap."] =
@@ -95,27 +99,28 @@ L["Craft %d× %s"] = "Создать %d× %s"
 L["Craft %s"] = "Создать %s"
 L["Craft"] = "Создать"
 L["Craft next"] = "Создать следующее"
+L["Only show gear from my professions"] =
+	"Показывать только экипировку моих профессий"
 L["Crafted gear"] = "Созданное снаряжение"
+L["Crafting cost: %s / Auctionator sale: %s"] =
+	"Стоимость изготовления: %s / Цена продажи по Auctionator: %s" -- mt
 L["Crafts"] = "Созданий"
 L["Don't count it"] = "Не учитывать"
 L["Dropped by"] = "Добыча с"
 L["Each"] = "За шт."
-L["Enable Shortest Path Forever for walked routes and boat times."] =
-	"Включите Shortest Path Forever для пеших маршрутов и расписания кораблей."
 L["Every recipe that uses it"] = "Все рецепты, где он нужен"
 L["Fee"] = "Плата"
 L["Fees"] = "Сборы"
 L["Feet"] = "Ступни"
 L["Finger"] = "Палец"
 L["First used at"] = "Впервые нужен на"
-L["Forever addons"] = "Модификации Forever"
 L["Gather %d %s"] = "Добыть %d %s"
 L["Gathering skill on nodes"] = "Навык сбора на месторождениях"
 L["Hands"] = "Кисти рук"
 L["Have (bags and bank)"] = "Есть (сумки и банк)"
 L["Head"] = "Голова"
-L["Herb and ore node tooltips show the skill they need and its colour at yours (English client only). Skinnable corpses show ? until the skinning rule is confirmed on Forever."] =
-	"Подсказки трав и рудных жил показывают нужный навык и его цвет для вашего (только английский клиент). Для свежуемых трупов показывается ?, пока правило снятия шкур не подтверждено на Forever."
+L["Herb and ore node tooltips show the skill they need and its colour at yours. Skinnable corpses show ? until the skinning rule is confirmed on Forever."] =
+	"Подсказки трав и рудных жил показывают нужный навык и его цвет для вашего. Для свежуемых трупов показывается ?, пока правило снятия шкур не подтверждено на Forever."
 L["Install AtlasLoot to see the recipes vendors, quests and drops would add."] =
 	"Установите AtlasLoot, чтобы видеть рецепты от торговцев, заданий и добычи."
 L["Install QuestieDB and AtlasLoot to see where recipes, vendors and trainers are."] =
@@ -158,8 +163,7 @@ L["No trainer teaches this rank: a book does."] =
 	"Этому рангу обучает не учитель, а книга."
 L["No trainer teaches this rank: a quest does."] =
 	"Этому рангу обучает не учитель, а задание."
-L["Not in this route: you chose Not this recipe."] =
-	"Не в маршруте: вы выбрали «Не этот рецепт»."
+L["Preview recipe"] = "Предпросмотр рецепта" -- mt
 L["Not this recipe"] = "Не этот рецепт"
 L["Nothing priced you know skills up past %d."] =
 	"Ничто известное вам с ценой не повышает навык выше %d."
@@ -174,8 +178,6 @@ L["One line in chat the first time a new version loads."] =
 L["Open"] = "Открыть"
 L["Open %s to craft from here."] = "Откройте %s, чтобы создавать отсюда."
 L["Open recipe"] = "Открыть рецепт"
-L["Orange, yellow, green and grey thresholds when hovering a recipe."] =
-	"Пороги оранжевого, желтого, зеленого и серого цвета при наведении на рецепт."
 L["Per craft"] = "За создание"
 L["Per skill-up"] = "За очко навыка"
 L["Per skill-up is the cost of one skill point. Per craft is what one craft costs or earns, shown on recipes that no longer give skill too."] =
@@ -193,8 +195,6 @@ L["Read %s at %d"] = "Прочитать %s на %d"
 L["Read %s at %d (level %d)"] = "Прочитать %s на %d (уровень %d)"
 L["Read %s first: you're at your cap."] =
 	"Сначала прочитайте %s: вы достигли предела."
-L["Reagent cost divided by skill-up chance, on recipe rows and in the tooltip. Common vendor reagents are priced from the start and updated at merchants you visit, reagents you gather are free unless you value them under Prices, and auction prices need Auctionator or TradeSkillMaster."] =
-	"Стоимость реагентов, деленная на шанс повышения навыка, в строках рецептов и в подсказке. Обычные реагенты торговцев имеют цену сразу и обновляются у посещенных торговцев; добываемые вами реагенты бесплатны, если не задать им цену в разделе «Цены»; для цен аукциона нужен Auctionator/TradeSkillMaster."
 L["Reagent tooltips"] = "Подсказки реагентов"
 L["Reagents"] = "Реагенты"
 L["Reagents  (have / need)"] = "Реагенты  (есть / нужно)"
@@ -209,12 +209,14 @@ L["Required skill, skill-up chance and cost on profession trainer recipes, and w
 	"Требуемый навык, шанс повышения и стоимость в рецептах учителей профессий, а также какой изучить следующим для вашего маршрута."
 L["Requires"] = "Требуется"
 L["Replan"] = "Перепланировать"
+L["Resizes the Shopping list and its copy window, and changes the size of reagent text on SkillUp profession pages."] =
+	"Меняет размер списка покупок и окна его копирования, а также размер текста реагентов на страницах профессий SkillUp." -- mt
 L["Route"] = "Маршрут"
 L["Route and trainer"] = "Маршрут и учитель"
-L["Route incomplete: %d recipes left out, their reagents not priced yet."] =
-	"Маршрут неполный: пропущено рецептов: %d, у их реагентов еще нет цен."
+L["Route incomplete: %d recipes left out because their costs or sale values are unknown."] =
+	"Маршрут неполный: исключено рецептов: %d. Их затраты или стоимость продажи неизвестны."
 L["Route needs"] = "Нужно маршруту"
-L["Route: %d/%d · %s to %d"] = "Маршрут: %d/%d · %s до %d"
+L["Route: %d/%d · %s to %d"] = "Маршрут: %d/%d • %s до %d"
 L["Sales"] = "Продажа"
 L["Scales the shared Forever tracker. 100% matches the game's own tracker."] =
 	"Меняет размер общей панели отслеживания Forever. 100% – как панель отслеживания игры."
@@ -222,7 +224,6 @@ L["Scan the auction house with Auctionator, or visit a vendor, to price reagents
 	"Просканируйте аукцион с Auctionator или посетите торговца, чтобы узнать цены реагентов."
 L["Scroll"] = "Рецепт"
 L["Search"] = "Поиск"
-L["Search reagents at the auction house"] = "Искать реагенты на аукционе"
 L["Sells for"] = "Продается за"
 L["Sells for x%g"] = "Продается за x%g"
 L["Set waypoint"] = "Поставить точку маршрута"
@@ -230,9 +231,10 @@ L["Shift-click to link the scroll."] = "SHIFT+щелчок — ссылка на
 L["Shift: used in %d of your recipes"] = "SHIFT: используется в ваших рецептах: %d"
 L["Shoulder"] = "Плечо"
 L["Show again: %s"] = "Снова показан: %s"
-L["Show cost per skill-up"] = "Показывать стоимость за очко навыка"
 L["Show gear I cannot make yet"] =
 	"Показывать снаряжение, которое я пока не могу создать"
+L["Show prices on crafted item tooltips"] =
+	"Показывать цены в подсказках изготовленных предметов" -- mt
 L["Show profession routes in the objective tracker. Hiding them keeps your tracked professions and targets."] =
 	"Показывать маршруты профессий в списке задач. Скрытие сохраняет отслеживаемые профессии и цели."
 L["Show skill on recipe rows"] = "Навык в строках рецептов"
@@ -240,7 +242,6 @@ L["Show skill range start on rows"] = "Начало диапазона в стр
 L["Show the merchant Reagents tab"] = "Показывать вкладку «Реагенты» у торговца"
 L["Show the crafted gear tab"] = "Вкладка созданного снаряжения"
 L["Show the levelling route tab"] = "Вкладка маршрута прокачки"
-L["Show thresholds tooltip"] = "Подсказка с порогами"
 L["Show tracked professions"] = "Показывать отслеживаемые профессии"
 L["Skill  %d/%d     Target"] = "Навык  %d/%d     Цель"
 L["Skill points a craft"] = "Очков навыка за создание"
@@ -254,15 +255,12 @@ L["SkillUp report"] = "Отчет SkillUp"
 L["Skipped (%d)"] = "Пропущено (%d)"
 L["Skipped (%d):"] = "Пропущено (%d):"
 L["Sold by"] = "Продает"
-L["Sort by"] = "Сортировка"
 L["Sort recipes"] = "Сортировка рецептов"
-L["Sort recipes in one list, learned first, then unlearned. Default restores categories."] =
-	"Сортирует рецепты одним списком: сначала изученные, затем неизученные. «По умолчанию» возвращает категории."
 L["Source"] = "Источник"
 L["Source unknown"] = "Источник неизвестен"
 L["Stop tracking"] = "Не отслеживать"
-L["Subtract what the crafted item sells for from its cost. Auction prices need Auctionator or TradeSkillMaster, are after the 5% cut, and may not sell."] =
-	"Вычитает из стоимости цену продажи созданного предмета. Для цен аукциона нужен Auctionator/TradeSkillMaster, они указаны за вычетом 5% комиссии, и предмет может не продаться."
+L["Subtract what the crafted item sells for from its cost. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger, are after the 5% cut, and may not sell."] =
+	"Вычитает из стоимости цену продажи созданного предмета. Для цен аукциона нужен Auctionator, TradeSkillMaster, AHDB, Naowh Forever или Forever Ledger; они указаны за вычетом 5% комиссии, и предмет может не продаться."
 L["Taught by %s trainers."] = "Обучают учителя (%s)."
 L["The place this recipe is taught isn't known yet."] =
 	"Где обучают этому рецепту, пока неизвестно."
@@ -271,13 +269,10 @@ L["The rest comes from a vendor or your gathering."] =
 L["The route asks for %d to reach %d in 9 runs of 10; a worse run needs more."] =
 	"Маршрут рассчитывает на %d, чтобы достичь %d в 9 случаях из 10; при меньшей удаче понадобится больше."
 L["The source of this recipe isn't known."] = "Источник этого рецепта неизвестен."
-L["These reagents have no vendor price. Auction prices need Auctionator or TradeSkillMaster."] =
-	"У этих реагентов нет цены у торговца. Для цен аукциона нужен Auctionator/TradeSkillMaster."
 L["To buy"] = "К покупке"
 L["Tool"] = "Инструмент"
 L["Tooltips and sorting"] = "Подсказки и сортировка"
 L["Track"] = "Отслеживать"
-L["Tracked routes (Shift for all)"] = "Отслеживаемые маршруты (SHIFT — все)"
 L["Tracker scale"] = "Размер панели отслеживания"
 L["Train %s"] = "Изучить %s"
 L["Train %s at %d"] = "Изучить %s на %d"
@@ -285,8 +280,6 @@ L["Train %s at %d (level %d)"] = "Изучить %s на %d (уровень %d)"
 L["Train %s first."] = "Сначала изучите %s."
 L["Train %s first: you're at your cap."] = "Сначала изучите %s: вы достигли предела."
 L["Trinket"] = "Аксессуар"
-L["Turn this off to drag the shared Forever tracker anywhere on screen."] =
-	"Выключите, чтобы перетаскивать общее окно отслеживания Forever в любое место экрана."
 L["Update QuestieDB to see vendors, quests and trainers, with waypoints to them."] =
 	"Обновите QuestieDB, чтобы видеть торговцев, задания и учителей с точками маршрута."
 L["Used in"] = "Используется в"
@@ -295,23 +288,16 @@ L["Value gathered materials at what they'd sell for"] =
 L["Vendor"] = "Торговец"
 L["Vendor reagents"] = "Реагенты торговцев"
 L["Vendor sell price"] = "Цена продажи торговцу"
-L["Visit a vendor to price reagents. Auction prices need Auctionator or TradeSkillMaster."] =
-	"Посетите торговца, чтобы узнать цены реагентов. Для цен аукциона нужен Auctionator/TradeSkillMaster."
+L["Visit a vendor to price reagents. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"Посетите торговца, чтобы узнать цены реагентов. Для цен аукциона нужен Auctionator, TradeSkillMaster, AHDB, Naowh Forever или Forever Ledger."
 L["Waist"] = "Пояс"
 L["Waypoint to a trainer"] = "Точка маршрута к учителю"
 L["Waypoint to a vendor: %s"] = "Точка маршрута к торговцу: %s"
 L["Waypoint to the quest giver: %s"] = "Точка маршрута к тому, кто дает задание: %s"
-L["What hovering an item says about your professions: how much of it your tracked routes need (hold Shift for every recipe that uses it), every such recipe and its colour, or nothing."] =
-	"Что показывает подсказка предмета о ваших профессиях: сколько его нужно отслеживаемым маршрутам (удерживайте SHIFT, чтобы видеть все рецепты с ним), все такие рецепты и их цвет, или ничего."
 L["What's new after an update"] = "Что нового после обновления"
 L["Where the tooltip goes when you hover a recipe. Beside the window, it stays clear of the reagents."] =
 	"Где появляется подсказка при наведении на рецепт. Рядом с окном она не закрывает реагенты."
-L["While the auction house is open, the Professions window offers a search for the selected recipe's reagents: as many as the crafts you choose still need after your bags and bank. Auctionator's shopping list carries the quantities; without it, each click puts the next reagent in the search box."] =
-	"Пока открыт аукцион, окно профессий предлагает поиск реагентов выбранного рецепта: столько, сколько еще нужно для выбранного числа созданий с учетом сумок и банка. Список покупок Auctionator передает количество; без него каждый щелчок вставляет следующий реагент в поле поиска."
-L["With Shortest Path Forever, a click leads you there."] =
-	"С Shortest Path Forever щелчок приведет вас туда."
-L["With Shortest Path Forever, this picks the nearest by travel time and leads you there."] =
-	"С Shortest Path Forever выбирается ближайший по времени пути, и вас ведут туда."
+L["Window scale"] = "Масштаб окна" -- mt
 L["World drop"] = "Случайная добыча"
 L["Wrist"] = "Запястья"
 L["You have it"] = "У вас есть"
@@ -387,6 +373,7 @@ L["  %d items have no price yet"] = "  %d предметов пока без ц�
 L["%d x %s - %s each"] = "%d x %s - %s за штуку"
 L["%d x %s - price unknown"] = "%d x %s - цена неизвестна"
 L["%s to %d"] = "%s до %d"
+L[" · "] = " • "
 L[", "] = ", "
 L[", price seen %d days ago"] = ", цена замечена %d дн. назад"
 L["/skillup export - show the trainer requirements this character has seen, to paste into a report"] =
@@ -404,16 +391,18 @@ L["Gather"] = "Добыча"
 L["Need %d, have %d, missing %d  %s  %s each  %s"] =
 	"Нужно %d, есть %d, не хватает %d  %s  %s за штуку  %s"
 L["No tracked profession"] = "Нет отслеживаемых профессий"
+L["No vendor or trainer on the shopping list has a known location."] =
+	"Ни у одного торговца или учителя в списке покупок нет известного местоположения."
 L["Nothing is missing from the shopping list."] = "В списке покупок все есть."
 L["Nothing to buy"] = "Нечего покупать"
 L["Plan buy trip"] = "Спланировать покупки"
 L["Plan this route again from today's prices and recipes."] =
 	"Спланировать этот маршрут заново по сегодняшним ценам и рецептам."
 L["Shopping list"] = "Список покупок"
-L["Shortest Path Forever cannot plan the full trip; setting a waypoint to the first vendor."] =
-	"Shortest Path Forever не может спланировать весь путь; ставится точка маршрута к первому торговцу."
-L["Shortest Path Forever is needed to plan this trip."] =
-	"Для планирования этого пути нужен Shortest Path Forever."
+L["Shortest Path Forever cannot plan the full trip; setting a waypoint to the first stop."] =
+	"Shortest Path Forever не может спланировать весь путь; ставится точка маршрута к первой остановке."
+L["Shortest Path Forever is needed to plan the full trip; setting a waypoint to the first stop."] =
+	"Для планирования всего пути нужен Shortest Path Forever; ставится точка маршрута к первой остановке."
 L["SkillUp Forever shopping list"] = "Список покупок SkillUp Forever"
 L["The text is selected. Press Ctrl+C (Cmd+C on a Mac) to copy it."] =
 	"Текст выделен. Нажмите Ctrl+C (Cmd+C на Mac), чтобы скопировать его."
@@ -442,9 +431,9 @@ L["The newest pin takes priority where skill ranges overlap."] =
 L["Pinned (%d)"] = "Закреплено (%d)" -- mt
 L["crafted"] = "создано" -- mt
 L["List unlearned recipes"] = "Показывать неизученные рецепты"
-L["Adds the recipes of the open profession you have not learned under an Unlearned divider, greyed and marked with a trainer or recipe item and the skill it asks. They cannot be selected or crafted."] =
-	"Добавляет неизученные рецепты открытой профессии под разделителем «Не изучено», серым и с пометкой учителя или рецепта и требуемого навыка. Их нельзя выбрать или изготовить."
-L["Not learned · %s"] = "Не изучено · %s"
+L["Adds the recipes of the open profession you have not learned under an Unlearned divider, greyed and marked with a trainer or recipe item and the skill it asks. Click a row to preview the recipe."] =
+	"Добавляет неизученные рецепты открытой профессии под разделителем «Не изучено», серым и с пометкой учителя или рецепта и требуемого навыка. Нажмите на строку, чтобы открыть предварительный просмотр рецепта."
+L["Not learned · %s"] = "Не изучено • %s"
 L["Trainer"] = "Учитель"
 L["Recipe item"] = "Рецепт"
 L["listing unlearned recipes failed: %s"] =
@@ -462,13 +451,13 @@ L["The game's Craft button is not ready for this recipe."] =
 	"Кнопка «Создать» в игре не готова для этого рецепта." -- mt
 L["vendor, limited stock"] = "торговец, ограниченный запас" -- mt
 L["Sells %d at a time"] = "Продаёт по %d за раз" -- mt
-L["This route is mostly %s: %d recipes are left out until their reagents are priced."] =
-	"Этот маршрут в основном %s: рецептов %d остаются исключенными, пока у их реагентов нет цены." -- mt
+L["This route is mostly %s: %d recipes are left out until their costs or sale values are known."] =
+	"В этом маршруте в основном используется %s: рецептов исключено: %d, пока не станут известны их затраты или стоимость продажи."
 L["Price self-supplied reagents at auction values"] = "Price self-supplied reagents at auction values" -- mt
-L["A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator or TradeSkillMaster."] =
-	"A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator/TradeSkillMaster." -- mt
+L["A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"Реагент, который вы собираете, добываете с существ или уже имеете, стоит столько, сколько принесла бы его продажа, — цена на аукционе за вычетом 5% комиссии или цена продажи торговцу, если она выше, — а не считается бесплатным. Без рыночной цены он остаётся неоценённым, а не становится бесплатным. Для цен аукциона нужен Auctionator, TradeSkillMaster, AHDB, Naowh Forever или Forever Ledger."
 
--- Shared debug log (Forever Core's Core/Log.lua).
+-- Shared debug log (ForeverCore's Core/Log.lua).
 L["Only buffs for your level"] =
 	"Только положительные эффекты для вашего уровня"
 L["Lists only the recipes whose product is a buff you can use at your level: elixirs, flasks, Well Fed food, protection potions, stones, oils and armour kits. Highest required level first. Learned recipes come first, then unlearned ones when those are listed."] =
@@ -520,17 +509,127 @@ L["On (the default), a reagent you could gather, fish or loot from creatures is 
 	"Вкл. (по умолчанию): реагент, который можно собрать, выловить или добыть с существ, покупается у торговца или на аукционе. Выкл.: добыть его самостоятельно стоит столько, за сколько его можно продать."
 L["Shift + wheel, or drag, scrolls the timeline sideways."] =
 	"Shift + колесо мыши или перетаскивание прокручивает временную шкалу вбок."
-L["SkillUp's list"] = "Список SkillUp"
 L["Timeline"] = "Временная шкала"
 L["Turning Buy reagents on writes an Auctionator list with every auction reagent still missing."] =
-	"Если включить «Покупать реагенты», будет записан список Auctionator со всеми недостающими аукционными реагентами."
+	"Если включить «Купить реагенты», будет записан список Auctionator со всеми недостающими аукционными реагентами."
 L["Without Auctionator, a recipe's Search button fills the game's own auction box one reagent at a time."] =
 	"Без Auctionator кнопка «Поиск» рецепта заполняет собственную строку поиска аукциона игры по одному реагенту за раз."
+L["%s needs ForeverCore. Install it from CurseForge, or choose Reinstall on ForeverCore in the CurseForge app."] =
+	"%s требует ForeverCore. Установите его с CurseForge или выберите «Переустановить» для ForeverCore в приложении CurseForge." -- mt
+L["%s: the installed ForeverCore is another addon (%s). Remove it and install ForeverCore from CurseForge."] =
+	"%s: установленный ForeverCore является другой модификацией (%s). Удалите его и установите ForeverCore с CurseForge." -- mt
+L["%s: ForeverCore is turned off. Enable it in the AddOns list to fix this."] =
+	"%s: ForeverCore отключён. Включите его в списке модификаций, чтобы исправить это." -- mt
 L["%s: %s is out of date. Update it to fix this."] =
 	"%s: %s устарел. Обновите его, чтобы это исправить." -- mt
 L["%s: %s are out of date. Update them to fix this."] =
 	"%s: %s устарели. Обновите их, чтобы это исправить." -- mt
 L["%s could not start. Reinstall %s to fix this."] =
 	"%s не удалось запустить. Переустановите %s, чтобы это исправить." -- mt
-L["The skill band clears the recipe icon and the Reagents header."] =
-	"Полоса навыка больше не закрывает значок рецепта и заголовок «Реагенты»." -- mt
+L["Region sale average"] = "Средняя цена продажи в регионе"
+L["Region sale average if higher"] = "Средняя цена продажи в регионе, если выше"
+L["Region sale averages need TradeSkillMaster and its desktop app. They estimate value from reported regional sales and purchases, with the vendor price as a floor. They do not guarantee a sale."] =
+	"Для средних цен продажи в регионе нужны TradeSkillMaster и его приложение для компьютера. Они оценивают стоимость по зарегистрированным региональным продажам и покупкам, но не ниже цены продажи торговцу. Продажа не гарантируется."
+
+L["Counts include spares for an estimated %d%% chance to finish the whole route."] =
+	"Количество включает запас для примерно %d%% вероятности пройти весь маршрут." -- mt
+L["Restock visit cost"] = "Стоимость похода за пополнением" -- mt
+L["Not counted"] = "Не учитывается" -- mt
+L["What one trip to buy more reagents is worth, in copper, when a run takes more crafts than planned. It is added to that reagent's purchase price only when it happens. Leave it at zero to count no trip."] =
+	"Сколько в меди стоит один поход за дополнительными реагентами, когда на серию уходит больше изготовлений, чем планировалось. Он добавляется к цене покупки этого реагента только когда происходит. Оставьте ноль, чтобы не учитывать походы." -- mt
+L["%s (%s)"] = "%s (%s)"
+L["%s profit per craft"] = "%s прибыли за создание"
+L["%s profit per skill-up"] = "%s прибыли за очко навыка"
+L["Auction price"] = "Цена аукциона"
+L["Auction prices from"] = "Цены аукциона из"
+L["Auctionator"] = "Auctionator"
+
+L["Skill %d to %d, %s"] = "Навык с %d до %d, %s" -- mt
+L["Skill %d to %d, %s, at %s"] = "Навык с %d до %d, %s, у: %s" -- mt
+L["%s, uses materials you have"] = "%s, использует материалы, которые у вас есть" -- mt
+L["Unlearned recipe order"] = "Порядок неизученных рецептов" -- mt
+L["How recipes you have not learned are ordered. Learned recipes keep the selected recipe order."] =
+	"Порядок рецептов, которые вы ещё не изучили. Изученные рецепты сохраняют выбранный порядок." -- mt
+L["TSM regional sales per day"] = "Продажи в регионе за день по данным TSM" -- mt
+L["Average sold per auction house in your region, reported by TSM."] =
+	"Среднее количество продаж на один аукционный дом в вашем регионе по данным TSM." -- mt
+
+L["Open %s from your spellbook."] = "Откройте %s в книге заклинаний."
+
+L["Recipes on Shift"] = "Рецепты по Shift" -- mt
+L["Show recipes on Shift or always. Off hides reagent details, including route needs."] =
+	"Показывать рецепты по Shift или всегда. Выключение скрывает сведения о реагентах, включая потребности маршрутов." -- mt
+L["Show route needs on item tooltips"] =
+	"Показывать потребности маршрутов в подсказках предметов" -- mt
+L["Show how much of an item your tracked routes still need. Turn this off to keep recipe details without the route line."] =
+	"Показывает, сколько предметов ещё нужно для отслеживаемых маршрутов. Отключите, чтобы оставить сведения о рецептах без строки маршрута." -- mt
+
+L["Raises yellow and green skill-up chances by 4% of the base chance per Working Overtime rank, for a 20% increase at five ranks. It fits 408 logged crafts at five ranks; the lower ranks are an estimate. This starts off, so chances use the base formula."] =
+	"Повышает вероятность получения очка навыка по жёлтым и зелёным рецептам на 4% от базовой вероятности за ранг Working Overtime, то есть на 20% при пяти рангах. Эта оценка соответствует 408 записанным изготовлениям при пяти рангах; низшие ранги экстраполированы. По умолчанию это отключено, поэтому вероятности считаются по базовой формуле." -- mt
+L["Craft counts and shopping quantities are estimates. You may need more reagents."] =
+	"Количество изготовлений и объёмы покупок приблизительны. Может потребоваться больше реагентов." -- mt
+L["Include Working Overtime estimate"] = "Учитывать оценку Working Overtime" -- mt
+
+L["No trainer of your faction teaches this recipe."] =
+	"Ни один учитель вашей фракции не обучает этому рецепту." -- mt
+L["%s (level %d)"] = "%s (уровень %d)" -- mt
+
+L["Highest craft profit"] = "Наибольшая прибыль за изготовление" -- mt
+
+L["AHDB"] = "AHDB" -- mt
+
+L["Naowh Forever"] = "Naowh Forever" -- mt
+
+L["AHDB, %s"] = "AHDB, %s" -- mt
+
+L["Naowh Forever, %s"] = "Naowh Forever, %s" -- mt
+
+L["Forever Ledger"] = "Forever Ledger"
+
+L["Forever Ledger, %s"] = "Forever Ledger, %s"
+
+L["you loot it from creatures, would sell for %s"] =
+	"добывается с существ, можно продать за %s" -- mt
+
+L["you gather it (%s), would sell for %s"] = "вы собираете (%s), можно продать за %s" -- mt
+
+L["Scan the auction house with AHDB, or visit a vendor, to price reagents."] =
+	"Просканируйте аукцион с AHDB или посетите торговца, чтобы узнать цены реагентов." -- mt
+
+L["Update Naowh Forever's auction data, or visit a vendor, to price reagents."] =
+	"Обновите данные аукциона Naowh Forever или посетите торговца, чтобы узнать цены реагентов." -- mt
+
+L["Run a full scan in Forever Ledger, or visit a vendor, to price reagents."] =
+	"Запустите полное сканирование в Forever Ledger или посетите торговца, чтобы узнать цены реагентов."
+
+L["Choose Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger. The chosen price wins; the others fill gaps. Tooltips show the observation's age when known."] =
+	"Выберите Auctionator, TradeSkillMaster, AHDB, Naowh Forever или Forever Ledger. Выбранная цена в приоритете, остальные восполняют пробелы. В подсказках указано, насколько свежа цена, если это известно."
+
+L["Sort recipes in one list, learned first, then unlearned. Highest craft profit includes grey recipes. Default restores categories."] =
+	"Сортирует рецепты в одном списке: сначала изученные, затем неизученные. Сортировка по прибыли включает серые рецепты. По умолчанию восстанавливает категории." -- mt
+
+L["These reagents have no vendor price. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"У этих реагентов нет цены у торговца. Для цен аукциона нужен Auctionator, TradeSkillMaster, AHDB, Naowh Forever или Forever Ledger."
+L["Select %s in the recipe list first."] = "Сначала выберите %s в списке рецептов." -- mt
+
+L["Show reagent search"] = "Показывать поиск реагентов"
+L["Click Search in the Professions window to find missing reagents. Without Auctionator, each click fills the auction house search box with the next reagent."] =
+	"Нажмите «Поиск» в окне профессий, чтобы найти недостающие реагенты. Без Auctionator каждое нажатие подставляет следующий реагент в строку поиска аукциона."
+L["Keep Auctionator shopping lists"] = "Сохранять списки покупок Auctionator"
+L["Save lists for tracked routes set to Buy reagents and for recipe searches. Turn this off to stop saving lists and keep using Search."] =
+	"Сохраняет списки для отслеживаемых маршрутов с покупкой реагентов и для поиска по рецептам. Отключите, чтобы перестать сохранять списки и продолжать пользоваться поиском."
+
+L["Price route"] = "Узнать цены для маршрута" -- mt
+L["Search for missing or old reagent prices using a temporary Auctionator shopping list."] =
+	"Ищет недостающие или устаревшие цены на реагенты с помощью временного списка покупок Auctionator." -- mt
+L["Price route requires Auctionator."] = "Для поиска цен по маршруту нужен Auctionator." -- mt
+L["Wait for Auctionator to finish searching."] = "Дождитесь окончания поиска в Auctionator." -- mt
+L["No missing or old reagent prices."] = "Все цены на реагенты актуальны." -- mt
+L["Auctionator could not start the route search."] =
+	"Auctionator не удалось начать поиск по маршруту." -- mt
+L["Farm gathered materials in Gathering Guide"] =
+	"Фармить собираемые материалы в Gathering Guide" -- mt
+L["The list keeps the game's own order while the gamepad interface is on."] =
+	"Список сохраняет порядок игры, пока включён интерфейс геймпада." -- mt
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

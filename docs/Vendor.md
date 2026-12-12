@@ -10,13 +10,15 @@
 | MeioPlates | github.com/MeioNeiz/MeioPlates | v1.2.0 | MIT | 이름표 남은 공격 횟수. 전투 기록 없이 내 시전·툴팁으로 피해 추정(4천 줄) |
 | Fellowstep | github.com/JTensai/Fellowstep | v0.6.0 | MIT | 파티 퀘스트 진행. 파티원도 깔아야 함 |
 | MeioAutoRank | github.com/MeioNeiz/MeioAutoRank | v1.2.0 | MIT | 새 랭크를 배우면 단축바 교체 (보안 단축바 조작이라 검증된 원본) |
-| ForeverQuestPins | github.com/TylerAkins/forever-quest-pins | v1.3.0 | GPL-3.0 | 받을 수 있는 퀘스트 시작 위치·NPC 툴팁·이름표 아이콘·퀘스트 찾기. QuestieDB 필요 |
+| ForeverQuestPins | github.com/TylerAkins/forever-quest-pins | v1.5.1 | GPL-3.0 | 받을 수 있는 퀘스트 시작 위치·NPC 툴팁·이름표 아이콘·퀘스트 찾기. QuestieDB 필요. 1.3.0 은 베타 추적 창(끈 상태에서도 모듈을 만들어 블리자드 추적 창 관리 표에 씀)과 길 안내 쓰기로 추적 창·지도가 오염돼 퀘스트 진행도가 안 바뀌는 문제 → 1.5.1 (베타 추적 창 제거, 보안 호출) |
 | GatherLite | github.com/Wuild/GatherLite | 8.2.0 | GPL-3.0 (원래 코드 MIT) | 채집 지도. 약초·광석·상자 위치 2만 6천 곳(objectID 기준), 지역 경로, 낚시. 한국어 노드 이름(koKR) 있음 — 채집 후보 중 유일 |
 | FarmModeForever | github.com/paradosi/FarmMode-Forever | v1.1.1 | MIT | /farm 큰 미니맵 + 약초·광석 찾기 번갈아 켜기 (주문 번호 기준이라 언어 무관) |
-| SkillUpForever | github.com/cjber/skillup-forever | v1.9.5 | GPL-3.0 | 전문기술 창에 숙련도 확률·색 구간·비용, 숙련도 경로·장보기. 한국어 화면(koKR). types·tests·tools 는 안 넣음(keep) |
-| QuestieDB | github.com/Questie/QuestieDB 릴리스 Forever zip | v1.1.7 | GPL-3.0 | Fellowstep·ForeverQuestPins 가 쓰는 퀘스트 데이터 (약 38MB) |
+| SkillUpForever | github.com/cjber/skillup-forever 릴리스 forever zip | v1.22.3 | GPL-3.0 | 전문기술 창에 숙련도 확률·색 구간·비용, 숙련도 경로·장보기. 한국어 화면(koKR). 공용 라이브러리 ForeverCore 가 소스 저장소엔 없고 배포 zip 의 Libs/ForeverCore 에만 있다 → 소스로 넣으면 "ForeverCore failure to load: missing" (0.9.26 실수). 배포 zip 통째로(raw) |
+| QuestieDB | github.com/Questie/QuestieDB 릴리스 Forever zip | v1.1.13 | GPL-3.0 | Fellowstep·ForeverQuestPins 가 쓰는 퀘스트 데이터 (약 38MB) |
 
 업데이트: vendor.py 의 tag 를 바꾸고 `python -I tools/vendor/vendor.py [이름]` → 커밋 → 릴리스.
+최신 태그는 `git ls-remote --tags --sort=-v:refname <저장소>` 로 본다 (그냥 정렬하면 v1.9.5 가 v1.22.3 보다 뒤로 와서 옛 버전을 고르게 된다 — 0.9.26 실수).
+배포 zip(GitHub Release 첨부)이 있으면 그걸 쓴다: 빌드 때 라이브러리를 끼워 넣는 애드온이 있다(SkillUpForever). raw 로 넣을 때 CLAUDE.md·AGENTS.md·.claude 는 vendor.py 가 지운다.
 화면 글자: LastBreathForever·ForeverQuestPins·GatherLite·SkillUpForever 는 한국어, 나머지는 영어. X-Since: 처음 넣은 4개 0.9.17, MeioAutoRank·ForeverQuestPins 0.9.18, GatherLite·FarmModeForever·SkillUpForever 0.9.26 (vendor.py 의 since).
 
 ### 못 넣은 인기 애드온 (2026-12-09 조사)
@@ -35,4 +37,4 @@ Better Tracking(MIT)은 FarmMode 의 번갈아 켜기와 겹쳐 뺌.
   - 퀘스트를 주는 대화가 3가지다: 대화 창, 인사 창, 바로 퀘스트 창. 원본은 이번 접속 동안만 기억하고 인사 창은 놓친다. KLearn 은 3가지 모두에서 NPC 가 준 퀘스트 위치를 `ForeverQuestPinsDB.kLearn` 에 저장해 다음 접속에도 지도에 둔다.
   - 회색(낮은 레벨) 퀘스트도 기본으로 보이게 함 (원본 기본값은 숨김). 기존 사용자도 한 번 켜 줌, 그 뒤 `/fqp trivial` 로 끈 건 유지.
   - `/퀘핀` 보정 내역, `/퀘핀 지우기` 숨김 풀기. `/fqp unhide all` 도 같이 푼다.
-- ForeverQuestPins/KLevel.lua: 퀘스트 레벨대 고르기. 큰 지도 위쪽 [퀘스트 레벨] 버튼 → 최소·최대 슬라이더(전체 / 내 레벨±3). 기본값 내 레벨±3 (레벨 따라감), `/퀘핀 레벨 20 30`·`/퀘핀 레벨 3`·`/퀘핀 레벨 전체`. 캐릭터별 `ForeverQuestPinsDB.kLevel`. 퀘스트 레벨(게임 값, 없으면 데이터의 최소 레벨) 기준, 판정 사유 `level-range`.
+- ForeverQuestPins/KLevel.lua: 퀘스트 레벨대 고르기. 큰 지도 위쪽 [퀘스트 레벨] 버튼 → 최소·최대 슬라이더(전체 / 내 레벨±3). 기본값 내 레벨±3 (레벨 따라감), `/퀘핀 레벨 20 30`·`/퀘핀 레벨 3`·`/퀘핀 레벨 전체`. 캐릭터별 `ForeverQuestPinsDB.kLevel`. 퀘스트 레벨(게임 값, 없으면 데이터의 최소 레벨) 기준, 판정 사유 `level-range`. 버튼의 부모는 WorldMapFrame (지도 스크롤 영역·캔버스 자식 목록은 블리자드 핀 배치가 읽으니 건드리지 않음, v0.9.27).

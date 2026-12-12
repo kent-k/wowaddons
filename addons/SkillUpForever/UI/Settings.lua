@@ -1,5 +1,5 @@
----@type string, SkillUpNamespace
-local addonName, ns = ...
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
+local _, ns = ...
 
 if ns.broken then
 	return
@@ -13,12 +13,37 @@ local L = ns.L
 -- and blamed on us.
 local category
 
+---@type SkillUpSetting[]
+local ownedSettings
+
+-- Build native row data and option tables in secure execution so the menu and gamepad code can read them.
+local delegates = {}
+local function Secure(fn)
+	local delegate = delegates[fn]
+	if not delegate then
+		local create = _G.CreateSecureDelegate
+		delegate = create and create(fn) or fn
+		delegates[fn] = delegate
+	end
+	return delegate
+end
+
 ---@param target SkillUpCategory
 local function Register(target, key, varType, name)
 	local setting =
 		Settings.RegisterAddOnSetting(target, "SkillUpForever_" .. key, key, ns.db, varType, name, ns.DEFAULTS[key])
+	ownedSettings[#ownedSettings + 1] = setting
 	setting:SetValueChangedCallback(function()
-		ns.Changed("settings")
+		if key == "includeWorkingOvertime" then
+			ns.SetIncludeWorkingOvertime(ns.db.includeWorkingOvertime)
+		elseif key == "auctionShoppingLists" then
+			ns.SyncAuctionShoppingLists()
+			ns.Changed("settings")
+		elseif key == "windowScale" then
+			ns.Changed("windowScale")
+		else
+			ns.Changed("settings")
+		end
 	end)
 	return setting
 end
@@ -27,7 +52,7 @@ end
 local function Checkbox(target, key, name, tooltip)
 	Settings.RegisterInitializer(
 		target,
-		Settings.CreateCheckboxInitializer(Register(target, key, Settings.VarType.Boolean, name), nil, tooltip)
+		Secure(Settings.CreateCheckboxInitializer)(Register(target, key, Settings.VarType.Boolean, name), nil, tooltip)
 	)
 end
 
@@ -35,48 +60,39 @@ end
 ---@param target SkillUpCategory
 local function Choice(target, key, name, options, tooltip)
 	local setting = Register(target, key, Settings.VarType.String, name)
-	local function Index(value)
-		for index, option in ipairs(options) do
-			if option[1] == value then
-				return index
-			end
-		end
+	local container = Secure(Settings.CreateControlTextContainer)()
+	for _, option in ipairs(options) do
+		Secure(container.Add)(container, option[1], option[2])
 	end
-	-- Forever's native settings dropdown enters a menu VM assertion.
-	-- A discrete stock slider avoids menus; the string setting remains the saved-value owner.
-	local variable = "SkillUpForever_" .. key .. "_choice"
-	local proxy = Settings.RegisterProxySetting(
+	Settings.RegisterInitializer(
 		target,
-		variable,
-		Settings.VarType.Number,
-		name,
-		Index(ns.DEFAULTS[key]),
-		function()
-			return Index(ns.db[key])
-		end,
-		function(value)
-			local option = options[value]
-			if option then
-				Settings.SetValue("SkillUpForever_" .. key, option[1])
-			end
-		end
+		Secure(Settings.CreateDropdownInitializer)(
+			setting,
+			Secure(_G.GenerateClosure)(container.GetData, container),
+			tooltip
+		)
 	)
-	---@cast proxy SkillUpSetting
-	setting:SetValueChangedCallback(function()
-		Settings.NotifyUpdate(variable)
-		ns.Changed("settings")
-	end)
-	local slider = Settings.CreateSliderOptions(1, #options, 1)
-	slider:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, function(value)
-		return options[value][2]
-	end)
-	Settings.RegisterInitializer(target, Settings.CreateSliderInitializer(proxy, slider, tooltip))
+end
+
+local function Percent(value)
+	return value .. "%"
+end
+
+local function PercentSlider(target, setting, minimum, maximum, tooltip)
+	local options = Secure(Settings.CreateSliderOptions)(minimum, maximum, 10)
+	Secure(options.SetLabelFormatter)(
+		options,
+		MinimalSliderWithSteppersMixin.Label.Right,
+		Secure(_G.GenerateClosure)(_G.securecallfunction, Percent)
+	)
+	Settings.RegisterInitializer(target, Secure(Settings.CreateSliderInitializer)(setting, options, tooltip))
 end
 
 -- A phrase is one key however long, so its line may run past the limit.
 -- luacheck: push no max line length
 function ns.RegisterSettings()
 	category = Settings.RegisterVerticalLayoutCategory(ns.TITLE)
+	ownedSettings = {}
 	-- Rows are grouped onto a stock subpage each; the category itself is the index, one button per group. A
 	-- button goes in through Settings.RegisterInitializer too, and stays out of search (addSearchTags false),
 	-- which finds the settings themselves. The page opens through the shared secure opener: Settings.OpenToCategory
@@ -88,7 +104,7 @@ function ns.RegisterSettings()
 		rows(subcategory)
 		Settings.RegisterInitializer(
 			category,
-			CreateSettingsButtonInitializer(name, L["Open"], function()
+			Secure(CreateSettingsButtonInitializer)(name, L["Open"], function()
 				ForeverCore.OpenSettingsPanel(subcategory:GetID())
 			end, nil, false)
 		)
@@ -97,9 +113,15 @@ function ns.RegisterSettings()
 	Section(L["Recipe rows"], function(rows)
 		Checkbox(
 			rows,
+			"includeWorkingOvertime",
+			L["Include Working Overtime estimate"],
+			L["Raises yellow and green skill-up chances by 4% of the base chance per Working Overtime rank, for a 20% increase at five ranks. It fits 408 logged crafts at five ranks; the lower ranks are an estimate. This starts off, so chances use the base formula."]
+		)
+		Checkbox(
+			rows,
 			"showUnlearned",
 			L["List unlearned recipes"],
-			L["Adds the recipes of the open profession you have not learned under an Unlearned divider, greyed and marked with a trainer or recipe item and the skill it asks. They cannot be selected or crafted."]
+			L["Adds the recipes of the open profession you have not learned under an Unlearned divider, greyed and marked with a trainer or recipe item and the skill it asks. Click a row to preview the recipe."]
 		)
 
 		Checkbox(
@@ -118,6 +140,21 @@ function ns.RegisterSettings()
 
 		Checkbox(
 			rows,
+			"showRowPrices",
+			L["Show prices on recipe rows"],
+			L["Show money beside each recipe. Turning this off keeps prices in the recipe tooltip."]
+		)
+
+		Choice(
+			rows,
+			"rowCost",
+			L["Money on recipe rows"],
+			ns.ROW_COST_OPTIONS,
+			L["Per skill-up is the cost of one skill point. Per craft is what one craft costs or earns, shown on recipes that no longer give skill too."]
+		)
+
+		Checkbox(
+			rows,
 			"showSkill",
 			L["Show skill range start on rows"],
 			L["Add the start of each recipe's difficulty range. This is separate from the skill needed to learn it."]
@@ -126,8 +163,8 @@ function ns.RegisterSettings()
 		Checkbox(
 			rows,
 			"showTooltip",
-			L["Show thresholds tooltip"],
-			L["Orange, yellow, green and grey thresholds when hovering a recipe."]
+			L["Show recipe tooltip on hover"],
+			L["Show the SkillUp tooltip beside the Professions window when hovering a recipe. Turn it off to keep the reagents clear."]
 		)
 
 		Checkbox(
@@ -145,43 +182,85 @@ function ns.RegisterSettings()
 			L["Where the tooltip goes when you hover a recipe. Beside the window, it stays clear of the reagents."]
 		)
 
-		Checkbox(
-			rows,
-			"showCost",
-			L["Show cost per skill-up"],
-			L["Reagent cost divided by skill-up chance, on recipe rows and in the tooltip. Common vendor reagents are priced from the start and updated at merchants you visit, reagents you gather are free unless you value them under Prices, and auction prices need Auctionator or TradeSkillMaster."]
-		)
-
 		Choice(
 			rows,
-			"rowCost",
-			L["Money on recipe rows"],
-			ns.ROW_COST_OPTIONS,
-			L["Per skill-up is the cost of one skill point. Per craft is what one craft costs or earns, shown on recipes that no longer give skill too."]
+			"unlearnedSortMode",
+			L["Unlearned recipe order"],
+			ns.UNLEARNED_SORT_OPTIONS,
+			L["How recipes you have not learned are ordered. Learned recipes keep the selected recipe order."]
 		)
 	end)
 
 	Section(L["Prices"], function(rows)
 		Choice(
 			rows,
+			"priceSource",
+			L["Auction prices from"],
+			ns.PRICE_SOURCE_OPTIONS,
+			L["Choose Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger. The chosen price wins; the others fill gaps. Tooltips show the observation's age when known."]
+		)
+
+		Choice(
+			rows,
 			"craftValue",
 			L["Count what crafts sell for"],
 			ns.CRAFT_VALUE_OPTIONS,
-			L["Subtract what the crafted item sells for from its cost. Auction prices need Auctionator or TradeSkillMaster, are after the 5% cut, and may not sell."]
+			L["Subtract what the crafted item sells for from its cost. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger, are after the 5% cut, and may not sell."]
+				.. " "
+				.. L["Region sale averages need TradeSkillMaster and its desktop app. They estimate value from reported regional sales and purchases, with the vendor price as a floor. They do not guarantee a sale."]
 		)
 
 		Checkbox(
 			rows,
 			"valueGathered",
 			L["Value gathered materials at what they'd sell for"],
-			L["A material your professions gather costs what selling it would bring instead of nothing: its auction price after the 5% cut, or its vendor sell price if that is more. Used for the route and the costs on recipe rows. Auction prices need Auctionator or TradeSkillMaster."]
+			L["A material your professions gather costs what selling it would bring instead of nothing: its auction price after the 5% cut, or its vendor sell price if that is more. Used for the route and the costs on recipe rows. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."]
 		)
 
 		Checkbox(
 			rows,
 			"auctionOnly",
 			L["Price self-supplied reagents at auction values"],
-			L["A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator or TradeSkillMaster."]
+			L["A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."]
+		)
+
+		-- The optional cost of one trip to buy more when a leg falls short. Zero is the default: no trip cost is
+		-- invented, so the budgets follow the reagent purchase price alone. A set value makes an extra craft on a
+		-- risky leg worth more, because it also lowers the chance of that trip.
+		local restock = Settings.RegisterProxySetting(
+			rows,
+			"SkillUpForever_restockCost",
+			Settings.VarType.Number,
+			L["Restock visit cost"],
+			ns.DEFAULTS.restockCost,
+			function()
+				return ns.db.restockCost or 0
+			end,
+			function(value)
+				local copper = math.max(0, math.floor(tonumber(value) or 0))
+				if ns.db.restockCost ~= copper then
+					ns.db.restockCost = copper
+					ns.Changed("settings")
+				end
+			end
+		)
+		---@cast restock SkillUpSetting
+		ownedSettings[#ownedSettings + 1] = restock
+		local restockOptions = Secure(Settings.CreateSliderOptions)(0, 1000000, 1000)
+		Secure(restockOptions.SetLabelFormatter)(
+			restockOptions,
+			MinimalSliderWithSteppersMixin.Label.Right,
+			Secure(_G.GenerateClosure)(_G.securecallfunction, function(value)
+				return value > 0 and ns.FormatNet(ns.Model.RoundMoney(value), false) or L["Not counted"]
+			end)
+		)
+		Settings.RegisterInitializer(
+			rows,
+			Secure(Settings.CreateSliderInitializer)(
+				restock,
+				restockOptions,
+				L["What one trip to buy more reagents is worth, in copper, when a run takes more crafts than planned. It is added to that reagent's purchase price only when it happens. Leave it at zero to count no trip."]
+			)
 		)
 	end)
 
@@ -192,34 +271,18 @@ function ns.RegisterSettings()
 			L["Show tracked professions"],
 			L["Show profession routes in the objective tracker. Hiding them keeps your tracked professions and targets."]
 		)
+		PercentSlider(
+			rows,
+			Register(rows, "windowScale", Settings.VarType.Number, L["Window scale"]),
+			80,
+			150,
+			L["Resizes the Shopping list and its copy window, and changes the size of reagent text on SkillUp profession pages."]
+		)
 		local host = ForeverCore.TrackerHost
-		if host and host.GetSettings and host.SetAttached and host.OnAttachmentChanged then
-			local variable = "SkillUpForever_trackerAttached"
-			local setting = Settings.RegisterProxySetting(
-				rows,
-				variable,
-				Settings.VarType.Boolean,
-				L["Attach to quest tracker"],
-				true,
-				function()
-					return host.GetSettings().attached
-				end,
-				function(value)
-					host.SetAttached(value == true)
-				end
-			)
-			---@cast setting SkillUpSetting
-			Settings.RegisterInitializer(
-				rows,
-				Settings.CreateCheckboxInitializer(
-					setting,
-					nil,
-					L["Turn this off to drag the shared Forever tracker anywhere on screen."]
-				)
-			)
-			host.OnAttachmentChanged(function()
-				Settings.NotifyUpdate(variable)
-			end)
+		-- The shared column's attach choice, the same row and words in every Forever addon (forever-core#910).
+		local sections = ForeverCore.SettingsSections
+		if sections and sections.RegisterTrackerAttach then
+			sections.RegisterTrackerAttach(rows, "SkillUpForever_trackerAttached")
 		end
 		-- The shared host owns the scale, so the slider only mirrors it and writes back a percentage of it.
 		if host and host.GetScale and host.SetScale then
@@ -237,17 +300,12 @@ function ns.RegisterSettings()
 				end
 			)
 			---@cast scale SkillUpSetting
-			local scaleOptions = Settings.CreateSliderOptions(50, 200, 10)
-			scaleOptions:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, function(value)
-				return value .. "%"
-			end)
-			Settings.RegisterInitializer(
+			PercentSlider(
 				rows,
-				Settings.CreateSliderInitializer(
-					scale,
-					scaleOptions,
-					L["Scales the shared Forever tracker. 100% matches the game's own tracker."]
-				)
+				scale,
+				50,
+				200,
+				L["Scales the shared Forever tracker. 100% matches the game's own tracker."]
 			)
 		end
 		-- Lock keeps the detached column where it is: the grip ignores drag while it is on. It only writes the saved
@@ -269,7 +327,7 @@ function ns.RegisterSettings()
 			---@cast lock SkillUpSetting
 			Settings.RegisterInitializer(
 				rows,
-				Settings.CreateCheckboxInitializer(
+				Secure(Settings.CreateCheckboxInitializer)(
 					lock,
 					nil,
 					L["Keeps the shared Forever tracker where you put it. The grip at its top no longer drags it."]
@@ -291,6 +349,8 @@ function ns.RegisterSettings()
 			L["A tab at the bottom of the Professions window listing the newest crafted item this character can equip in each slot. It opens from the SkillUp side tab, beside the route and buffs tabs."]
 		)
 
+		Checkbox(rows, "ownProfessionsOnly", L["Only show gear from my professions"])
+
 		Checkbox(
 			rows,
 			"showBuffsTab",
@@ -308,8 +368,15 @@ function ns.RegisterSettings()
 		Checkbox(
 			rows,
 			"auctionSearch",
-			L["Search reagents at the auction house"],
-			L["While the auction house is open, the Professions window offers a search for the selected recipe's reagents: as many as the crafts you choose still need after your bags and bank. Auctionator's shopping list carries the quantities; without it, each click puts the next reagent in the search box."]
+			L["Show reagent search"],
+			L["Click Search in the Professions window to find missing reagents. Without Auctionator, each click fills the auction house search box with the next reagent."]
+		)
+
+		Checkbox(
+			rows,
+			"auctionShoppingLists",
+			L["Keep Auctionator shopping lists"],
+			L["Save lists for tracked routes set to Buy reagents and for recipe searches. Turn this off to stop saving lists and keep using Search."]
 		)
 
 		Checkbox(
@@ -326,14 +393,28 @@ function ns.RegisterSettings()
 			"reagentTooltip",
 			L["Reagent tooltips"],
 			ns.REAGENT_TOOLTIP_OPTIONS,
-			L["What hovering an item says about your professions: how much of it your tracked routes need (hold Shift for every recipe that uses it), every such recipe and its colour, or nothing."]
+			L["Show recipes on Shift or always. Off hides reagent details, including route needs."]
+		)
+
+		Checkbox(
+			rows,
+			"craftedItemTooltip",
+			L["Show prices on crafted item tooltips"],
+			L["Compare the lowest known crafting cost per item with its Auctionator price after the 5% cut."]
+		)
+
+		Checkbox(
+			rows,
+			"showTooltipRoute",
+			L["Show route needs on item tooltips"],
+			L["Show how much of an item your tracked routes still need. Turn this off to keep recipe details without the route line."]
 		)
 
 		Checkbox(
 			rows,
 			"gatherTooltip",
 			L["Gathering skill on nodes"],
-			L["Herb and ore node tooltips show the skill they need and its colour at yours (English client only). Skinnable corpses show ? until the skinning rule is confirmed on Forever."]
+			L["Herb and ore node tooltips show the skill they need and its colour at yours. Skinnable corpses show ? until the skinning rule is confirmed on Forever."]
 		)
 
 		Choice(
@@ -341,7 +422,9 @@ function ns.RegisterSettings()
 			"sortMode",
 			L["Sort recipes"],
 			ns.SORT_OPTIONS,
-			L["Sort recipes in one list, learned first, then unlearned. Default restores categories."]
+			L["Sort recipes in one list, learned first, then unlearned. Highest craft profit includes grey recipes. Default restores categories."]
+				.. " "
+				.. L["The list keeps the game's own order while the gamepad interface is on."]
 		)
 	end)
 
@@ -354,35 +437,27 @@ function ns.RegisterSettings()
 		)
 	end)
 
-	-- The Forever addons page is core's (ForeverCore.Family), with the hint setting on it.
-	-- Its rows are plain frames on our own canvas, so nothing of ours goes into Blizzard's layouts or search.
-	-- With the gamepad interface on the page is the client's own rows so the Options navigation can enter it
-	-- (cjber/tweaks-forever#382).
-	local Family = ForeverCore.Family --[[@as ForeverFamilyAPI]]
-	local family = Family.Register(category, function()
-		return ns.db
-	end, addonName, ns.core.SafeCall)
-	Settings.RegisterInitializer(
-		category,
-		CreateSettingsButtonInitializer(L["Forever addons"], L["Open"], function()
-			ForeverCore.OpenSettingsPanel(family:GetID())
-		end, nil, false)
-	)
+	-- Blizzard already resets settings owned by a subpage. The index resets only settings owned by SkillUp,
+	-- leaving the shared tracker controls to the subpage that owns them.
+	EventRegistry:RegisterCallback("Settings.CategoryDefaulted", function(_, defaulted)
+		if defaulted == category then
+			for _, setting in ipairs(ownedSettings) do
+				setting:SetValueToDefault()
+			end
+		end
+	end, ns)
 
 	Settings.RegisterAddOnCategory(category)
 end
 -- luacheck: pop
 
--- Through the setting, so the settings panel and its change callback stay in step.
----@param mode string
-function ns.SetSortMode(mode)
-	Settings.SetValue("SkillUpForever_sortMode", mode)
-end
-
--- Through the setting, so the settings panel and its change callback stay in step.
----@param on boolean
-function ns.SetBuffsOnly(on)
-	Settings.SetValue("SkillUpForever_buffsOnly", on)
+-- Writes a saved option through its setting, so the options panel, the saved value and every view stay in step. The
+-- write starts untainted, as a press in the options panel does: the settings callback registry keeps per-setting
+-- dispatch state that addon code would otherwise write.
+---@param key string
+---@param value any
+function ns.SetOption(key, value)
+	Secure(Settings.SetValue)("SkillUpForever_" .. key, value)
 end
 
 function ns.OpenSettings()
@@ -399,3 +474,5 @@ function ns.OpenSettings()
 	end
 	Open()
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

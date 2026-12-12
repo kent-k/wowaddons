@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -36,6 +36,22 @@ local wanted
 ---@type SkillUpPageSpec?
 local revealed
 local token = 0
+---@type integer?
+local shownProfession
+
+-- The pages fill the Professions window. Resize reagent text in place so the rows and controls keep their anchors.
+---@type table<FontString, { file: string, size: number, flags: string }>
+local reagentFonts = setmetatable({}, { __mode = "k" })
+
+---@param text FontString
+function ns.Pages.ScaleReagentText(text)
+	local file, size, flags = text:GetFont()
+	---@cast file string
+	reagentFonts[text] = { file = file, size = size, flags = flags }
+	if ns.db.windowScale ~= 100 then
+		text:SetFont(file, size * ns.db.windowScale / 100, flags)
+	end
+end
 
 ---@return boolean
 local function Locked()
@@ -168,6 +184,7 @@ end
 ---@param spec SkillUpPageSpec
 local function Show(spec)
 	wanted = spec.id
+	shownProfession = ns.OpenSkillLine()
 	token = token + 1
 	local myToken = token
 	ns.SetLastSkillUpPage(spec.id)
@@ -193,6 +210,7 @@ end
 -- own page when it hides the frame this answers.
 local function Hide()
 	wanted = nil
+	shownProfession = nil
 	revealed = nil
 	token = token + 1
 	local myToken = token
@@ -213,6 +231,7 @@ end
 -- Core shows the frame it registered when its tab is selected. That frame's OnShow asks for the page the player
 -- wants, and core's onSelect callback follows it.
 local function Reveal()
+	ns.CloseRecipePreview()
 	local spec = wanted and byID[wanted] or Chosen()
 	if spec and Enabled(spec) then
 		revealed = spec
@@ -241,10 +260,11 @@ end
 
 ---@param spec SkillUpPageSpec
 local function CreateBottomTab(spec)
-	local button = CreateFrame("Button", nil, ProfessionsFrame, "PanelTabButtonTemplate") --[[@as Button]]
+	local button = CreateFrame("Button", nil, shell, "PanelTabButtonTemplate") --[[@as Button]]
 	button:SetText(spec.title)
 	PanelTemplates_TabResize(button, 0)
 	PanelTemplates_DeselectTab(button)
+	ns.WireTabTooltip(button)
 	button:SetScript("OnClick", function()
 		ns.Pages.Select(spec.id)
 	end)
@@ -252,10 +272,20 @@ local function CreateBottomTab(spec)
 end
 
 -- Core's one frame for SkillUp: the client's side tab column, its checked state and the one page on show all
--- belong to ForeverCore.ProfessionTabs. The frame itself carries no art; the pages still draw in the window.
+-- belong to ForeverCore.ProfessionTabs. The frame carries the host's own surface, because a professions skin hides
+-- the window beneath it; every page and bottom tab hangs off it.
 local function CreateFrames()
 	shell = CreateFrame("Frame", "SkillUpForeverProfessionTabPage", ProfessionsFrame)
-	shell:SetAllPoints(ProfessionsFrame.CraftingPage)
+	-- Pages inherit HIGH so What's Training? cannot cover them, and core's lift and restore move them with the shell.
+	shell:SetFrameStrata("HIGH")
+	shell:SetAllPoints(ProfessionsFrame)
+	-- The native page stays hidden beneath, so the shell carries the host's own surface instead of leaving the skin's
+	-- window visible in every gap. Pages sit at higher levels and draw their own content above it.
+	local surface = shell:CreateTexture(nil, "BACKGROUND")
+	-- art-ok: the host's own overview surface fills the page above the native page it covers.
+	surface:SetAtlas("Profession-Background-Overview")
+	surface:SetPoint("TOPLEFT", 4, -28)
+	surface:SetPoint("BOTTOMRIGHT", -4, 4)
 	shell:Hide()
 	shell:SetScript("OnShow", Reveal)
 	shell:SetScript("OnHide", Hide)
@@ -266,6 +296,14 @@ local function CreateFrames()
 		onSelect = Selected,
 		safeCall = ns.core and ns.core.SafeCall,
 	})
+	-- This addon-owned tab uses the stock side-tab art, whose hover would open the shared tooltip.
+	tab:SetScript("OnEnter", function(self)
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_RIGHT")
+		tooltip:SetText(L["SkillUp"])
+		tooltip:Show()
+	end)
+	tab:SetScript("OnLeave", ns.HideOwnedTooltip)
+	tab:HookScript("OnHide", ns.HideOwnedTooltip)
 	-- Closing the window hands it back, as the client's own tabs do, so the tab is unchecked and the bottom
 	-- tabs are gone the next time the window opens.
 	ProfessionsFrame:HookScript("OnHide", function()
@@ -275,18 +313,28 @@ local function CreateFrames()
 	end)
 end
 
--- Register a page, in the order its bottom tab should read. The first registration creates core's one tab and
--- the frame core shows; each one's own frame already exists.
+-- The frame core shows and hides, and the parent every page and bottom tab is built under. A page needs it before
+-- it registers, so this builds core's one tab the first time any page asks.
+---@return Frame
+function ns.Pages.Parent()
+	if not shell then
+		CreateFrames()
+	end
+	return shell --[[@as Frame]]
+end
+
+-- Register a page, in the order its bottom tab should read. The page's own frame already exists under the frame
+-- core shows, which Parent built with core's one tab.
 ---@param spec SkillUpPageSpec
 function ns.Pages.Register(spec)
 	if byID[spec.id] then
 		return
 	end
-	if not shell then
-		CreateFrames()
-	end
+	ns.Pages.Parent()
 	pages[#pages + 1] = spec
 	byID[spec.id] = spec
+	-- Native pages are alpha-hidden by ForeverCore. Catch hover on our foreground page even in its empty areas.
+	spec.page:SetMouseMotionEnabled(true)
 	spec.page:HookScript("OnShow", Sync)
 	spec.page:HookScript("OnHide", Sync)
 	CreateBottomTab(spec)
@@ -334,6 +382,12 @@ local function RefreshSettings()
 end
 
 ns.WhenStale("pages", RefreshSettings)
+ns.WhenStale("windowScale", function()
+	local scale = ns.db.windowScale / 100
+	for text, font in pairs(reagentFonts) do
+		text:SetFont(font.file, font.size * scale, font.flags)
+	end
+end)
 
 ---@return ForeverProfessionTab?
 function ns.Pages.SideTab()
@@ -356,16 +410,36 @@ function ns.Pages.Sync()
 	Sync()
 end
 
----@param id string
+---@param id string?
+---@return boolean
 function ns.Pages.Select(id)
-	local spec = byID[id]
-	if spec and Enabled(spec) then
-		wanted = id
-		ns.SetLastSkillUpPage(id)
-		if ForeverCore.ProfessionTabs.Selected() == KEY then
-			Show(spec)
-		else
-			ForeverCore.ProfessionTabs.Select(KEY)
-		end
+	local spec = id == nil and Chosen() or byID[id]
+	if not spec or not Enabled(spec) then
+		return false
+	end
+	wanted = spec.id
+	ns.SetLastSkillUpPage(spec.id)
+	if ForeverCore.ProfessionTabs.Selected() == KEY then
+		Show(spec)
+	else
+		ForeverCore.ProfessionTabs.Select(KEY)
+	end
+	return true
+end
+
+-- Opening another profession can reuse an already shown native crafting page, so its OnShow never fires.
+-- Follow the client's actual skill line, rather than treating a recipe-list update as a page switch.
+local function ProfessionChanged()
+	if not wanted then
+		return
+	end
+	local currentProfession = ns.OpenSkillLine()
+	if currentProfession and shownProfession ~= currentProfession then
+		Hide()
+		ForeverCore.ProfessionTabs.ShowNative()
 	end
 end
+ns.WhenEvent("TRADE_SKILL_SHOW", ProfessionChanged)
+ns.WhenEvent("TRADE_SKILL_DATA_SOURCE_CHANGED", ProfessionChanged)
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

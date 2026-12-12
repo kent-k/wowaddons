@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -9,8 +9,6 @@ local L = ns.L
 local CALLER = "SkillUp Forever"
 -- Missing reagents shown per profession before "...".
 local MAX_OBJECTIVES = 6
--- The header menu lists each missing vendor item, so it scrolls past 20 rows of 20 px (WFA-36).
-local MENU_EXTENT = 20 * 20
 
 ---@type SkillUpTrackerModule?
 local module
@@ -29,12 +27,29 @@ local lastCounts = {}
 ---@param itemID integer
 ---@return number
 function ns.Have(itemID)
+	ns.NoteItemCount(itemID)
 	local count = ns.Readable(C_Item.GetItemCount(itemID, true))
 	if count then
 		lastCounts[itemID] = count
 		return count
 	end
 	return lastCounts[itemID] or 0
+end
+
+-- Whether a Syndicator inventory record is this character: prefer Syndicator's own key (which includes
+-- Forever surnames and normalized realm), falling back to UnitName's first and surname parts.
+---@param character SkillUpInventoryCharacter
+---@param current string?
+---@param me string?
+---@param realm string
+---@return boolean
+local function IsCurrentCharacter(character, current, me, realm)
+	local name = character.character or ""
+	local charRealm = character.realmNormalized or ""
+	if current then
+		return name .. "-" .. charRealm == current or (charRealm == "" and name == current)
+	end
+	return name == me and charRealm == realm
 end
 
 -- What your other characters on this realm and faction hold (bags, bank, mail),
@@ -47,11 +62,25 @@ function ns.AltCounts(itemID)
 		return {}
 	end
 	local info = api.GetInventoryInfoByItemID(itemID, true, true)
-	local me, realm = UnitName("player"), ns.NormalizedRealm()
+	local getCurrent = api.GetCurrentCharacter
+	local current = type(getCurrent) == "function" and getCurrent() or nil
+	if type(current) ~= "string" or current == "" then
+		current = nil
+	end
+	local me, realm
+	if not current then
+		local first, last = UnitName("player")
+		me = first
+		if type(first) == "string" and type(last) == "string" and last ~= "" then
+			local sep = rawget(_G, "CHARACTERNAME_SURNAME_SEPARATOR")
+			me = first .. (type(sep) == "string" and sep or " ") .. last
+		end
+		realm = GetNormalizedRealmName() or ""
+	end
 	local alts = {}
 	for _, character in ipairs(info and info.characters or {}) do
 		local count = character.bags + character.bank + character.mail
-		if count > 0 and not (character.character == me and character.realmNormalized == realm) then
+		if count > 0 and not IsCurrentCharacter(character, current, me, realm or "") then
 			alts[#alts + 1] = { name = character.character, count = count }
 		end
 	end
@@ -82,20 +111,26 @@ function ns.AuctionListName(profession)
 end
 
 -- What the Shopping list says under Auction house, and the auction bar's Search tooltip says in one line (#554).
--- `names` are the Auctionator lists this character's tracked routes write, in the window's order.
+-- `names` are the Auctionator lists SkillUp keeps for them, in the window's order. With Auctionator buying and no
+-- list kept there is no list to point at, so the note is nil and the caller shows none (#860).
 ---@param names string[]?
----@return string
+---@return string?
 function ns.AuctionListNote(names)
 	if not ns.HasAuctionator() then
 		return L["Without Auctionator, a recipe's Search button fills the game's own auction box one reagent at a time."]
 	end
+	if ns.db.auctionShoppingLists == false then
+		return nil
+	end
 	if ns.CollectMode() ~= "auction" then
 		return L["Turning Buy reagents on writes an Auctionator list with every auction reagent still missing."]
 	end
-	local listed = names and #names > 0 and table.concat(names, ", ") or L["SkillUp's list"]
+	if not names or #names == 0 then
+		return nil
+	end
 	return string.format(
 		L["Auctionator list: %s. Open the auction house, Shopping tab, pick it and Search; buy each row with a click."],
-		listed
+		table.concat(names, ", ")
 	)
 end
 
@@ -123,37 +158,102 @@ end
 local function MissingFromAuction(items)
 	local missing = {}
 	for _, item in ipairs(items) do
-		local count = item.need - ns.Have(item.itemID)
-		if (item.source == "auction" or item.source == "unknown" or item.source == "gather") and count > 0 then
+		local have = ns.RouteDemand.Held(item)
+		local count = have and item.need - have
+		if
+			(item.source == "auction" or item.source == "unknown" or item.source == "gather")
+			and count
+			and count > 0
+		then
 			missing[#missing + 1] = { itemID = item.itemID, count = count }
 		end
 	end
 	return missing
 end
 
----@param name string
+-- The searches a list holds for what the route still needs, in the route's order.
 ---@param missing SkillUpShoppingItem[]
-local function WriteAuctionList(name, missing)
+---@return string[]
+local function AuctionSearches(missing)
 	local api = Auctionator.API.v1
-	if #missing == 0 then
-		api.CreateShoppingList(CALLER, name, {})
-		return
+	local searches = {}
+	for index, item in ipairs(missing) do
+		searches[index] = api.ConvertToSearchString(CALLER, {
+			-- WithNames fires only after every item record is cached.
+			searchString = assert(C_Item.GetItemNameByID(item.itemID)),
+			isExact = true,
+			quantity = item.count,
+		})
 	end
-	WithNames(missing, function()
-		local searches = {}
-		for _, item in ipairs(missing) do
-			searches[#searches + 1] = api.ConvertToSearchString(CALLER, {
-				-- WithNames fires only after every item record is cached.
-				searchString = assert(C_Item.GetItemNameByID(item.itemID)),
-				isExact = true,
-				quantity = item.count,
-			})
-		end
-		api.CreateShoppingList(CALLER, name, searches)
-	end)
+	return searches
 end
 
--- The list last written for each profession, so an unchanged need leaves Auctionator alone.
+-- Auctionator exposes a missing name through ComposeError. Treat any other read
+-- failure as unknown so it cannot authorize replacing a list.
+---@param name string
+---@return string[]? items
+---@return boolean known
+local function ReadAuctionList(name)
+	local ok, held = pcall(assert(Auctionator.API.v1.GetShoppingListItems), CALLER, name)
+	if ok and type(held) == "table" then
+		return held, true
+	end
+	local missing = "List does not exist: " .. name
+	return nil, not ok and type(held) == "string" and held:sub(-#missing) == missing
+end
+
+-- Whether a list already holds exactly these searches, in any order: sorting it by hand changes no search.
+---@param held string[]
+---@param searches string[]
+---@return boolean
+local function SameSearches(held, searches)
+	if #held ~= #searches then
+		return false
+	end
+	---@type table<string, integer>
+	local counts = {}
+	for _, search in ipairs(held) do
+		counts[search] = (counts[search] or 0) + 1
+	end
+	for _, search in ipairs(searches) do
+		local count = counts[search]
+		if not count then
+			return false
+		end
+		counts[search] = count - 1
+	end
+	return true
+end
+
+-- MultiSearch replaces a list whose name Auctionator derives from the caller ID.
+---@param searches string[]
+---@param search fun(caller: string)
+---@param routePrices boolean?
+---@return boolean
+function ns.SearchAuctionator(searches, search, routePrices)
+	local suffix = " (" .. assert(_G.AUCTIONATOR_L_TEMPORARY_LOWER_CASE) .. ")"
+	local preferred = routePrices and CALLER .. " Route Prices" or CALLER
+	local key = routePrices and "auctionTemporaryRoutePrices" or "auctionTemporarySearch"
+	local record = ns.db[key]
+	local caller = record and record.caller or preferred
+	local held, known = ReadAuctionList(caller .. suffix)
+	local index = 2
+	while known and held and not (record and caller == record.caller and SameSearches(held, record.searches)) do
+		caller = preferred .. " " .. index
+		held, known = ReadAuctionList(caller .. suffix)
+		index = index + 1
+	end
+	if not known then
+		return false
+	end
+	search(caller)
+	ns.db[key] = { caller = caller, searches = searches }
+	return true
+end
+
+-- The need this session has already left each list matching, so a bag change that moves nothing does not read
+-- Auctionator's lists again.
+---@type table<string, string>
 local auctionLists = {}
 
 ---@param missing SkillUpShoppingItem[]
@@ -166,19 +266,155 @@ local function AuctionSignature(missing)
 	return table.concat(parts, ",")
 end
 
--- Keep every tracked route's Auctionator list up to date with what it still buys, empties one it no
--- longer needs, and leaves an unchanged list alone. Gather mode buys nothing, so it is left as it is.
-local function SyncAuctionator()
-	if not ns.HasAuctionator() or ns.CollectMode() ~= "auction" or ns.db.auctionSearch == false then
+-- A record is written only after SkillUp creates a list. Older demand signatures could be
+-- saved for somebody else's list and cannot establish ownership.
+---@param name string
+---@return SkillUpOwnedAuctionList?
+local function OwnedAuctionList(name)
+	local saved = ns.db.auctionListSignatures
+	local record = type(saved) == "table" and saved[name]
+	return type(record) == "table" and record or nil
+end
+
+-- Auctionator identifies lists by name. If that name now holds different searches,
+-- leave the list alone, including any changes the player made to it.
+---@param record SkillUpOwnedAuctionList
+---@param held string[]?
+---@return boolean
+local function IsOwnedList(record, held)
+	return held ~= nil and SameSearches(held, record.searches)
+end
+
+---@param base string
+---@param searches string[]
+---@param signature? string
+function ns.WriteOwnedAuctionList(base, searches, signature)
+	local api = Auctionator.API.v1
+	if not api.GetShoppingListItems then
 		return
 	end
-	for _, entry in ipairs(ns.TrackedNeeds()) do
+	local record = OwnedAuctionList(base)
+	local name = record and record.name or base
+	local held, known = ReadAuctionList(name)
+	if not known then
+		return
+	end
+	local owned = record and IsOwnedList(record, held)
+	if #searches == 0 and not owned then
+		return
+	end
+	if not held and record and record.signature == signature and signature ~= nil then
+		-- A list the player deleted stays deleted until the route's need changes (#714).
+		return
+	end
+	if held and not owned then
+		local suffix = 2
+		repeat
+			name = base .. " (" .. suffix .. ")"
+			held, known = ReadAuctionList(name)
+			suffix = suffix + 1
+		until not held
+		if not known then
+			return
+		end
+	end
+	if not held or not SameSearches(held, searches) then
+		api.CreateShoppingList(CALLER, name, searches)
+	end
+	if type(ns.db.auctionListSignatures) ~= "table" then
+		ns.db.auctionListSignatures = {}
+	end
+	ns.db.auctionListSignatures[base] = { name = name, searches = searches, signature = signature }
+end
+
+local function RemoveAuctionLists()
+	local prefix = ns.AuctionListName("")
+	local api = Auctionator and Auctionator.API and Auctionator.API.v1
+	local saved = ns.db.auctionListSignatures
+	if not (prefix and type(saved) == "table" and api and api.GetShoppingListItems and api.DeleteShoppingList) then
+		return
+	end
+	for base in pairs(saved) do
+		local record = OwnedAuctionList(base)
+		if record and base:sub(1, #prefix) == prefix then
+			local held, known = ReadAuctionList(record.name)
+			if known and (not IsOwnedList(record, held) or pcall(api.DeleteShoppingList, CALLER, record.name)) then
+				saved[base] = nil
+			end
+		end
+	end
+end
+
+-- Whether SkillUp keeps Auctionator lists at all: Auctionator loaded, Buy reagents on (gather mode buys nothing)
+-- and persistent shopping lists enabled.
+---@return boolean
+local function KeepsAuctionLists()
+	return ns.HasAuctionator() and ns.CollectMode() == "auction" and ns.db.auctionShoppingLists ~= false
+end
+
+-- Names the actual list SkillUp keeps, which can differ from the preferred name.
+---@param profession string
+---@return string?
+function ns.OwnedAuctionListName(profession)
+	if
+		not (ns.HasAuctionator() and Auctionator.API.v1.GetShoppingListItems and ns.db.auctionShoppingLists ~= false)
+	then
+		return nil
+	end
+	local base = ns.AuctionListName(profession)
+	local record = base and OwnedAuctionList(base)
+	if record and IsOwnedList(record, (ReadAuctionList(record.name))) then
+		return record.name
+	end
+end
+
+---@param skillLine integer?
+---@param profession string
+---@return string?
+function ns.KeptAuctionList(skillLine, profession)
+	if ns.CollectMode() == "auction" and ns.IsTracked(skillLine) then
+		return ns.OwnedAuctionListName(profession)
+	end
+end
+
+-- Keep every tracked route's Auctionator list up to date with what it still buys.
+function ns.SyncAuctionShoppingLists()
+	if not KeepsAuctionLists() or not Auctionator.API.v1.GetShoppingListItems then
+		auctionLists = {}
+		if ns.db.auctionShoppingLists == false then
+			RemoveAuctionLists()
+		end
+		return
+	end
+	local tracked, _, waiting = ns.TrackedNeeds()
+	if waiting then
+		return
+	end
+	local active = {}
+	for _, entry in ipairs(tracked) do
 		local name = ns.AuctionListName(entry.plan.profession.name)
-		local missing = MissingFromAuction(entry.items)
-		local signature = AuctionSignature(missing)
-		if name and auctionLists[name] ~= signature then
-			auctionLists[name] = signature
-			WriteAuctionList(name, missing)
+		if name then
+			active[name] = true
+			local missing = MissingFromAuction(entry.items)
+			local signature = AuctionSignature(missing)
+			if auctionLists[name] ~= signature then
+				local pending = auctionLists
+				pending[name] = signature
+				if #missing == 0 then
+					ns.WriteOwnedAuctionList(name, {}, signature)
+				else
+					WithNames(missing, function()
+						if pending == auctionLists and pending[name] == signature then
+							ns.WriteOwnedAuctionList(name, AuctionSearches(missing), signature)
+						end
+					end)
+				end
+			end
+		end
+	end
+	for name in pairs(auctionLists) do
+		if not active[name] then
+			auctionLists[name] = nil
 		end
 	end
 end
@@ -213,20 +449,39 @@ end
 -- price (Integrations/Prices.lua's SellPrice), which reports `prices` when it arrives. A bag change is the
 -- one input whose effect the key can tell apart: it reads each plan and the tools the bags still lack, so a
 -- tool picked up rebuilds the list while a bag of unrelated loot leaves it alone. The tracker, the merchant
--- tab, the public API and the tooltip index share one build.
----@type { key: string, tracked: SkillUpTracked[] }?
-local trackedNeeds
+-- tab and the tooltip index share one build.
+---@class SkillUpTrackedMaterials
+---@field entry SkillUpTracked
+---@field revision integer
+---@field tools string
+---@field epoch integer
+---@field limited boolean
+
+---@type table<SkillUpPlan, SkillUpTrackedMaterials>
+local trackedMaterials = {}
+---@type SkillUpTracked[]
+local trackedNeeds = {}
+local materialsEpoch = 0
+local hasLimitedReagents = false
 
 ns.WhenStale("trackedNeeds", function()
-	trackedNeeds = nil
+	materialsEpoch = materialsEpoch + 1
+end)
+
+ns.WhenStaleObserver("bags", function()
+	if hasLimitedReagents then
+		materialsEpoch = materialsEpoch + 1
+	end
 end)
 
 -- The plan of every tracked profession of this character with the reagents it
 -- still needs, so it follows skill, target and prices.
 ---@return SkillUpTracked[]
+---@return boolean pending
+---@return boolean waitingForFirstPlan
 function ns.TrackedNeeds()
 	local professions = ns.RouteProfessions()
-	local tracked, key = {}, {}
+	local tracked = {}
 	for skillLine, profession in pairs(professions) do
 		if ns.IsTracked(skillLine) then
 			tracked[#tracked + 1] = profession
@@ -235,33 +490,64 @@ function ns.TrackedNeeds()
 	table.sort(tracked, function(a, b)
 		return a.name < b.name
 	end)
-	for index, profession in ipairs(tracked) do
-		local plan = ns.PlanRoute(profession)
-		tracked[index] = { plan = plan }
-		key[#key + 1] = tostring(plan)
-		key[#key + 1] = table.concat(ns.MissingToolItems(plan), ",")
-	end
-	local signature = table.concat(key, ";")
-	if trackedNeeds and trackedNeeds.key == signature then
-		return trackedNeeds.tracked
-	end
-	for _, entry in ipairs(tracked) do
-		entry.items = ns.RouteReagents(entry.plan)
-	end
-	trackedNeeds = { key = signature, tracked = tracked }
-	return tracked
-end
-
--- What the open merchant sells for gold of the tracked reagents still missing,
--- and its cost. Two professions sharing a reagent need both amounts.
-local function MerchantPurchases()
-	local missing = {}
-	for _, entry in ipairs(ns.TrackedNeeds()) do
-		for _, item in ipairs(entry.items) do
-			missing[item.itemID] = (missing[item.itemID] or -ns.Have(item.itemID)) + item.need
+	local pending, waiting, changed = false, false, false
+	local ready, materials = {}, {}
+	hasLimitedReagents = false
+	for _, profession in ipairs(tracked) do
+		local plan, refreshing = ns.TrackedPlan(profession)
+		pending = pending or refreshing
+		if plan then
+			local cached = trackedMaterials[plan]
+			local revision = plan.revision or 0
+			local tools = table.concat(ns.MissingToolItems(plan), ",")
+			-- Keep the committed materials during a refresh. Re-expanding stale routes here would
+			-- price their subcrafts on the UI's frame before the planner gets its first slice.
+			if
+				not cached
+				or cached.revision ~= revision
+				or cached.tools ~= tools
+				or (cached.epoch ~= materialsEpoch and not refreshing)
+			then
+				local items = ns.RouteReagents(plan)
+				local limited = false
+				for _, item in ipairs(items) do
+					if item.allocatedPrice then
+						limited = true
+						break
+					end
+				end
+				cached = {
+					entry = { plan = plan, items = items },
+					revision = revision,
+					tools = tools,
+					epoch = materialsEpoch,
+					limited = limited,
+				}
+			end
+			materials[plan] = cached
+			ready[#ready + 1] = cached.entry
+			changed = changed or trackedNeeds[#ready] ~= cached.entry
+			hasLimitedReagents = hasLimitedReagents or cached.limited
+		else
+			waiting = waiting or refreshing
 		end
 	end
-	local purchases, cost = {}, 0
+	if changed or #ready ~= #trackedNeeds then
+		trackedNeeds, trackedMaterials = ready, materials
+	end
+	return trackedNeeds, pending, waiting
+end
+
+-- What the open merchant sells for gold of the tracked reagents still missing.
+-- Two professions sharing a reagent need both amounts.
+---@return {index: integer, count: integer, cost: number}[]?
+local function MerchantPurchases()
+	local tracked, _, waiting = ns.TrackedNeeds()
+	if waiting and #tracked == 0 then
+		return nil
+	end
+	local missing = ns.RouteDemand.Shortfalls(tracked)
+	local purchases = {}
 	for index = 1, GetMerchantNumItems() do
 		local itemID = GetMerchantItemID(index)
 		local info = C_MerchantFrame.GetItemInfo(index)
@@ -282,103 +568,16 @@ local function MerchantPurchases()
 				count = math.min(count, info.numAvailable * stack)
 			end
 			if count > 0 then
-				local itemCost = info.price * count / stack
-				purchases[#purchases + 1] = { index = index, count = count, stack = stack, cost = itemCost }
-				cost = cost + itemCost
+				purchases[#purchases + 1] = { index = index, count = count, cost = info.price * count / stack }
 			end
 		end
 	end
-	return purchases, cost
+	return purchases
 end
 
--- BuyMerchantItem is protected: called from addon code it taints the client's merchant path, and the
--- player's own purchases can then be refused until /reload (#327). This client has no secure attribute
--- that buys a chosen quantity, so the addon does not buy at all: the button lists what the route still
--- needs and the player buys it from the merchant's own window.
-
--- What is missing here, for the prompt: the first few items by name and how many more.
-local LISTED_PURCHASES = 4
-
----@param purchases {index: integer, count: integer}[]
----@return string
-local function PurchaseList(purchases)
-	local parts = {}
-	for index, purchase in ipairs(purchases) do
-		if index > LISTED_PURCHASES then
-			parts[#parts + 1] = string.format(L["%d more"], #purchases - LISTED_PURCHASES)
-			break
-		end
-		local info = C_MerchantFrame.GetItemInfo(purchase.index)
-		local name = info and info.name or C_Item.GetItemNameByID(GetMerchantItemID(purchase.index)) or UNKNOWN
-		parts[#parts + 1] = string.format(L["%d %s"], purchase.count, name)
-	end
-	return table.concat(parts, ", ")
-end
-
--- What the tracked routes still need here, on the merchant's window so it goes when the merchant does.
--- The player buys it from the merchant's own window; the addon only shows what and how much.
----@class SkillUpBuyConfirm : Frame
----@field Text FontString
----@field Close Button
----@field cost number?
----@type SkillUpBuyConfirm?
-local confirm
-
-local function HideConfirm()
-	if confirm then
-		confirm.cost = nil
-		confirm:Hide()
-	end
-end
-
----@return SkillUpBuyConfirm
-local function Confirm()
-	if confirm then
-		return confirm
-	end
-	local frame = CreateFrame("Frame", nil, MerchantFrame) --[[@as SkillUpBuyConfirm]]
-	frame:SetSize(320, 112)
-	frame:SetPoint("TOP", MerchantFrame, "TOP", 0, -72)
-	frame:SetFrameStrata("DIALOG")
-	frame:EnableMouse(true)
-	CreateFrame("Frame", nil, frame, "DialogBorderOpaqueTemplate"):SetAllPoints()
-	frame.Text = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-	frame.Text:SetPoint("TOPLEFT", 20, -18)
-	frame.Text:SetPoint("TOPRIGHT", -20, -18)
-	frame.Text:SetJustifyH("CENTER")
-	frame.Close = CreateFrame("Button", nil, frame, "SharedButtonSmallTemplate") --[[@as Button]]
-	frame.Close:SetSize(110, 22)
-	frame.Close:SetPoint("BOTTOM", frame, "BOTTOM", 0, 16)
-	frame.Close:SetText(L["Close"])
-	frame.Close:SetScript("OnClick", HideConfirm)
-	frame:Hide()
-	confirm = frame
-	return frame
-end
-
--- What is missing here and what it costs; the player buys it from the merchant's own window.
-local function AskToBuy()
-	local purchases, cost = MerchantPurchases()
-	if #purchases == 0 then
-		return
-	end
-	local frame = Confirm()
-	frame.cost = cost
-	frame.Text:SetText(
-		string.format(
-			"%s  %s  %s",
-			L["Reagents still needed"],
-			PurchaseList(purchases),
-			C_CurrencyInfo.GetCoinTextureString(cost)
-		)
-	)
-	frame:Show()
-end
-
--- The merchant's own Reagents tab: a third tab in the same bottom art as Merchant and Buyback, shown only while
--- this merchant sells something a tracked route still needs. Its page draws item cells over the merchant's item
--- grid and puts Buy all where the page row was. The stock tabs and their content are only ever hidden by alpha:
--- Blizzard still decides what is shown, so leaving the tab puts the window back exactly as it was.
+-- The Reagents page lists what to buy. Purchases go through the native Merchant tab because
+-- BuyMerchantItem is protected and addon calls can block the player's own purchases (#327).
+-- Stock content is hidden by alpha so Blizzard keeps control of what is shown.
 
 ---@class SkillUpMerchantItemButton : Button
 ---@field icon Texture # The intrinsic ItemButton's icon; the older ItemButtonTemplate calls it Icon.
@@ -406,8 +605,8 @@ end
 local TAB_TEMPLATE = "PanelTabButtonTemplate"
 local CELLS_PER_PAGE = 10
 local CELL_WIDTH, CELL_HEIGHT = 153, 44
-local COLUMN_GAP, ROW_GAP = 12, 8
-local CELL_LEFT, CELL_TOP = 4, -9
+local ROW_GAP = 8
+local CELL_INSET, CELL_TOP = 4, -9
 -- The stock window's page row, which the page covers. The buyback cell stays: it sits in the bottom bar with the
 -- repair buttons, outside the page, where a cell hidden by alpha alone would still buy back on a click.
 local STOCK_CONTENT = { "MerchantPageText", "MerchantPrevPageButton", "MerchantNextPageButton" }
@@ -417,15 +616,12 @@ local merchantPage
 ---@type Button?
 local merchantTab
 ---@type Button?
-local merchantBuyAll
----@type Button?
 local merchantCover
 ---@type Frame?
 local coveredTab
-local merchantSelected, merchantShown = false, false
+local merchantSelected = false
 ---@type {index: integer, count: integer, cost: number}[]
 local merchantPurchases = {}
-local merchantTotal = 0
 local merchantPageIndex, merchantPageCount = 1, 1
 
 ---@type fun(selected: boolean)
@@ -453,6 +649,7 @@ local function ShowCover(tabID)
 	if not merchantCover then
 		local cover = CreateFrame("Button", "SkillUpForeverMerchantTabCover", MerchantFrame, TAB_TEMPLATE)
 		merchantCover = cover --[[@as Button]]
+		ns.WireTabTooltip(merchantCover)
 		merchantCover:Hide()
 		merchantCover:SetScript("OnClick", function()
 			SelectMerchantTab(false)
@@ -479,11 +676,13 @@ end
 ---@param hidden boolean
 local function HideStockContent(hidden)
 	local alpha = hidden and 0 or 1
-	for index = 1, 12 do
-		local item = _G["MerchantItem" .. index]
-		if item then
-			item:SetAlpha(alpha)
-		end
+	-- The merchant names its slots in order, including extra slots created by wider layouts.
+	local index = 1
+	local item = rawget(_G, "MerchantItem" .. index)
+	while item do
+		item:SetAlpha(alpha)
+		index = index + 1
+		item = rawget(_G, "MerchantItem" .. index)
 	end
 	for _, name in ipairs(STOCK_CONTENT) do
 		local frame = _G[name]
@@ -545,11 +744,11 @@ local function CreateMerchantCell(index)
 		if not self.merchantIndex then
 			return
 		end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetMerchantItem(self.merchantIndex)
-		GameTooltip:Show()
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_RIGHT")
+		tooltip:SetMerchantItem(self.merchantIndex)
+		tooltip:Show()
 	end)
-	button:SetScript("OnLeave", GameTooltip_Hide)
+	button:SetScript("OnLeave", ns.HideOwnedTooltip)
 	-- The template's ItemButton is the client's intrinsic ItemButton, whose icon region is `icon` (lowercase, named
 	-- $parentIconTexture), where the older ItemButtonTemplate called it `Icon`. The client's own reader finds either,
 	-- so the cell keeps the region itself instead of a key the template may not have (#447).
@@ -576,6 +775,7 @@ local function EnsureMerchantFrames()
 	end
 	local tab = CreateFrame("Button", "SkillUpForeverMerchantTab", MerchantFrame, TAB_TEMPLATE)
 	merchantTab = tab --[[@as Button]]
+	ns.WireTabTooltip(merchantTab)
 	merchantTab:SetID(3)
 	merchantTab:SetText(L["Reagents"])
 	merchantTab:SetPoint("LEFT", _G["MerchantFrameTab2"], "RIGHT", -16, 0)
@@ -604,25 +804,28 @@ local function EnsureMerchantFrames()
 	merchantPage.Items = {}
 	for index = 1, CELLS_PER_PAGE do
 		local cell = CreateMerchantCell(index)
-		local column, row = (index - 1) % 2, math.floor((index - 1) / 2)
+		local left = index % 2 == 1
+		local edge = left and "TOPLEFT" or "TOPRIGHT"
+		local row = math.floor((index - 1) / 2)
 		cell.frame:SetPoint(
-			"TOPLEFT",
+			edge,
 			merchantPage,
-			"TOPLEFT",
-			CELL_LEFT + column * (CELL_WIDTH + COLUMN_GAP),
+			edge,
+			left and CELL_INSET or -CELL_INSET,
 			CELL_TOP - row * (CELL_HEIGHT + ROW_GAP)
 		)
 		merchantPage.Items[index] = cell
 	end
 
-	local buy = CreateFrame("Button", "SkillUpForeverMerchantBuyAll", merchantPage, "SharedButtonSmallTemplate")
-	merchantBuyAll = buy --[[@as Button]]
-	merchantBuyAll:SetPoint("BOTTOM", merchantPage, "BOTTOM", 0, 33)
-	merchantBuyAll:SetScript("OnClick", AskToBuy)
+	local hint = merchantPage:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	hint:SetPoint("BOTTOMLEFT", merchantPage, "BOTTOMLEFT", CELL_INSET, 33)
+	hint:SetPoint("BOTTOMRIGHT", merchantPage, "BOTTOMRIGHT", -CELL_INSET, 33)
+	hint:SetJustifyH("CENTER")
+	hint:SetText(L["Buy these items on the Merchant tab."])
 end
 
--- The page shows what the merchant sells that the routes still need, whole stacks and all, at the cost of those
--- stacks. More than ten kinds page with the wheel so every one is reachable; the page row itself is Buy all.
+-- The page shows what the merchant sells that the routes still need, with the price for each quantity.
+-- More than ten kinds page with the wheel so every one is reachable.
 RenderMerchantPage = function()
 	merchantPageCount = math.max(1, math.ceil(#merchantPurchases / CELLS_PER_PAGE))
 	if merchantPageIndex > merchantPageCount then
@@ -652,28 +855,23 @@ RenderMerchantPage = function()
 			cell.frame:Hide()
 		end
 	end
-	---@cast merchantBuyAll Button
-	merchantBuyAll:SetText(L["Buy all"] .. "  " .. C_CurrencyInfo.GetCoinTextureString(merchantTotal))
-	merchantBuyAll:SetSize(merchantBuyAll:GetTextWidth() + 32, 22)
 end
 
 local function RefreshMerchant()
 	local shown = MerchantFrame ~= nil and MerchantFrame:IsShown()
-	if shown ~= merchantShown then
-		if not shown then
-			SelectMerchantTab(false)
-		end
-		merchantShown = shown
-	end
-	local purchases, cost = {}, 0
+	local purchases = {}
 	if ns.db.merchantButton and shown then
-		purchases, cost = MerchantPurchases()
+		local available = MerchantPurchases()
+		if not available then
+			merchantPurchases = {}
+			if merchantSelected then
+				RenderMerchantPage()
+			end
+			return
+		end
+		purchases = available
 	end
-	merchantPurchases, merchantTotal = purchases, cost
-	-- Whatever the player agreed to is out of date once the merchant, the bags or the route change.
-	if confirm and confirm.cost ~= cost then
-		HideConfirm()
-	end
+	merchantPurchases = purchases
 	if #purchases == 0 then
 		SelectMerchantTab(false)
 		if merchantTab then
@@ -705,9 +903,15 @@ end
 -- lays it out once, and the merchant tab is rebuilt once too, after the burst, so each event is not a
 -- replan of every tracked route. A closed merchant takes the immediate path, since there is nothing to draw.
 local merchantPending = false
+-- Price route writes only its own temporary list while its search runs; the kept lists catch up once the house closes.
+local keptListsDeferred = false
 local function RefreshTracker()
-	SyncAuctionator()
-	if module and ns.db.showTracker then
+	keptListsDeferred = keptListsDeferred or ns.DeferKeptAuctionLists()
+	if not keptListsDeferred then
+		ns.SyncAuctionShoppingLists()
+	end
+	-- The switch turned off lays the section out too: its empty layout is what hides it.
+	if module then
 		module:MarkDirty()
 	end
 	if not (ns.db.merchantButton and MerchantFrame ~= nil and MerchantFrame:IsShown()) then
@@ -733,67 +937,130 @@ function ns.SetTracked(skillLine, tracked)
 	ns.Changed("tracking")
 end
 
--- The player's own click on a Track button: the same choice, with the checkbox sound.
+-- An explicit Track click reveals the section, even when the player previously hid it.
 ---@param skillLine integer
 ---@param tracked boolean
 function ns.SetTrackedByPlayer(skillLine, tracked)
+	if tracked and not ns.db.showTracker then
+		ns.SetOption("showTracker", true)
+	end
 	ns.SetTracked(skillLine, tracked)
 	PlaySound(tracked and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+end
+
+-- Gathering Guide Forever's hand-off API (version 1), when that addon is loaded.
+---@return GatheringGuideForeverAPI?
+local function GatheringGuide()
+	local guide = GatheringGuideForever
+	local api = type(guide) == "table" and guide.API
+	if type(api) == "table" and api.version == 1 and type(api.Farm) == "function" then
+		return api
+	end
+	return nil
+end
+
+-- The gathered reagents a route still lacks, by item name, for Gathering Guide's farm list. Its API takes English
+-- names, so only an English client can name them; nil when there is nothing to hand over.
+---@param items SkillUpNeededItem[]
+---@return table<string, integer>?
+local function GatherShortfall(items)
+	local locale = GetLocale()
+	if locale ~= "enUS" and locale ~= "enGB" then
+		return nil
+	end
+	---@type table<string, integer>
+	local farm = {}
+	local any = false
+	for _, item in ipairs(items) do
+		if item.source == "gather" then
+			local short = math.ceil(item.need - (ns.RouteDemand.Held(item) or 0))
+			local name = ns.Readable(C_Item.GetItemNameByID(item.itemID))
+			if short > 0 and type(name) == "string" then
+				farm[name] = (farm[name] or 0) + short
+				any = true
+			end
+		end
+	end
+	return any and farm or nil
 end
 
 ---@class SkillUpModuleMixin : SkillUpTrackerModule
 local ModuleMixin = { headerText = L["Profession reagents"] }
 
----@param block SkillUpTrackerBlock
-function ModuleMixin:OnBlockHeaderClick(block)
-	ForeverCore.ContextMenu(self:GetContextMenuParent(), function(_, root)
-		root:SetScrollMode(MENU_EXTENT)
-		root:CreateTitle(block.profession)
-		-- Only while this profession is open: the client crafts from the open one.
-		local craft = ns.NextCraft(block.plan)
-		local recipeID = craft.recipeID
-		if recipeID then
-			---@cast recipeID integer
-			-- A menu callback runs as addon code, so calling the protected craft API here taints the client's
-			-- craft path (#313). Open the recipe instead: its own Craft button then crafts securely.
-			root:CreateButton(craft.text, function()
-				ns.ShowRecipe(recipeID, true)
-			end)
-		end
-		-- The layout picked by straight line; a click ranks by travel time.
-		local first = block.steps[1]
-		local npc = first and first.nearest()
-		if npc then
-			local label = first.book and string.format(L["Waypoint to a vendor: %s"], first.book)
-				or first.quest and string.format(L["Waypoint to the quest giver: %s"], first.quest)
-				or L["Waypoint to a trainer"]
-			root:CreateButton(label, function()
-				ns.SetWaypoint((first.nearest(true)) or npc)
-			end)
-		end
-		for _, item in ipairs(block.vendorMissing) do
-			root:CreateButton(string.format(L["Waypoint to a vendor: %s"], item.name), function()
-				ns.SetWaypoint(ns.NearestVendor(item.itemID, true) or item.vendor)
-			end)
-		end
-		-- Recipes left out with Not this recipe on the route page, each with Show again.
-		local pinned = #ns.PinnedRecipes(block.id)
-		if pinned > 0 then
-			ns.AddPinnedMenu(root:CreateButton(string.format(L["Pinned (%d)"], pinned)), block.id)
-		end
-		local skipped = #ns.SkippedRecipes(block.id)
-		if skipped > 0 then
-			ns.AddSkippedMenu(root:CreateButton(string.format(L["Skipped (%d)"], skipped)), block.id)
-		end
-		root:CreateButton(L["Stop tracking"], function()
-			ns.SetTrackedByPlayer(block.id, false)
+---@param target ForeverTrackerTarget
+---@param menu ForeverTrackerMenuBuilder
+local function TrackerMenu(target, menu)
+	local block = target.block --[[@as SkillUpTrackerBlock?]]
+	if not block then
+		menu:Title(L["Profession reagents"])
+		menu:Open(L["Open"], function()
+			return ns.OpenRoute(ns.OpenSkillLine() or next(ns.RouteProfessions()))
 		end)
+		return
+	end
+	menu:Title(block.profession)
+	-- Only while this profession is open: the client crafts from the open one.
+	local craft = ns.NextCraft(block.plan)
+	local recipeID = craft.recipeID
+	if recipeID then
+		---@cast recipeID integer
+		-- A menu callback runs as addon code, so calling the protected craft API here taints the client's
+		-- craft path (#313). Open the recipe instead: its own Craft button then crafts securely.
+		menu:Action(craft.text, function()
+			local profession = ns.RouteProfessions()[block.id]
+			local fresh = profession and ns.NextCraft(ns.PlanRoute(profession))
+			if fresh and fresh.recipeID then
+				ns.ShowRecipe(fresh.recipeID, true)
+			end
+		end)
+	end
+	-- The layout picked by straight line; a click ranks by travel time.
+	local first = block.steps[1]
+	local npc = first and first.nearest()
+	if npc then
+		local label = first.book and string.format(L["Waypoint to a vendor: %s"], first.book)
+			or first.quest and string.format(L["Waypoint to the quest giver: %s"], first.quest)
+			or L["Waypoint to a trainer"]
+		menu:Action(label, function()
+			ns.SetWaypoint((first.nearest(true)) or npc)
+		end)
+	end
+	for _, item in ipairs(block.vendorMissing) do
+		menu:Action(string.format(L["Waypoint to a vendor: %s"], item.name), function()
+			ns.SetWaypoint(item.selected and item.vendor or ns.NearestVendor(item.itemID, true) or item.vendor)
+		end)
+	end
+	local guide = GatheringGuide()
+	local farm = guide and GatherShortfall(block.items)
+	if guide and farm then
+		menu:Action(L["Farm gathered materials in Gathering Guide"], function()
+			guide.Farm(farm)
+		end)
+	end
+	-- Recipes left out with Not this recipe on the route page, each with Show again.
+	local pinned = #ns.PinnedRecipes(block.id)
+	if pinned > 0 then
+		ns.AddPinnedMenu(menu:Submenu(string.format(L["Pinned (%d)"], pinned)), block.id)
+	end
+	local skipped = #ns.SkippedRecipes(block.id)
+	if skipped > 0 then
+		ns.AddSkippedMenu(menu:Submenu(string.format(L["Skipped (%d)"], skipped)), block.id)
+	end
+	menu:Open(L["Open"], function()
+		return ns.OpenRoute(block.id)
+	end)
+	menu:End(L["Stop tracking"], function()
+		ns.SetTrackedByPlayer(block.id, false)
 	end)
 end
 
 -- ForeverCore's shared line template: an objective line that takes the mouse, in a template of its own so the
--- tracker's pooling never mixes these lines with Blizzard's or another section's.
-local LINE_TEMPLATE = "ForeverTrackerInteractiveLineTemplate"
+-- tracker's pooling never mixes these lines with Blizzard's or another section's. Each embedded ForeverCore declares
+-- it under its own name, so it is read from the running copy, never written out (cjber/forever-core#964).
+---@return string
+local function LineTemplate()
+	return ForeverCore.TrackerLine.template
+end
 
 -- A left click on the line sets a waypoint to the NPC `nearest` picks, by travel
 -- time, and hovering names it. `steps` lists the training steps, so the tooltip can name the rest under
@@ -802,9 +1069,8 @@ local LINE_TEMPLATE = "ForeverTrackerInteractiveLineTemplate"
 ---@param title string
 ---@param label string
 ---@param nearest fun(): integer?
----@param quest? boolean an Artisan quest step
 ---@param steps? SkillUpTrackerStep[] the training steps, the rest listed on the tooltip
-local function Waypointed(line, title, label, nearest, quest, steps)
+local function Waypointed(line, title, label, nearest, steps)
 	ForeverCore.TrackerLine.SetInteractive(line, {
 		onClick = function()
 			local npcID = nearest()
@@ -813,22 +1079,20 @@ local function Waypointed(line, title, label, nearest, quest, steps)
 			end
 		end,
 		tooltip = function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-			GameTooltip_SetTitle(GameTooltip, title)
-			ns.AddNearest(GameTooltip, label, nearest())
-			if quest then
-				ns.AddQuestChainHint(GameTooltip)
-			end
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_LEFT")
+			GameTooltip_SetTitle(tooltip, title)
+			ns.AddNearest(tooltip, label, nearest())
 			if steps and #steps > 1 then
-				GameTooltip_AddBlankLineToTooltip(GameTooltip)
-				GameTooltip_AddNormalLine(GameTooltip, L["Also train"])
+				GameTooltip_AddBlankLineToTooltip(tooltip)
+				GameTooltip_AddNormalLine(tooltip, L["Also train"])
 				for index = 2, #steps do
-					GameTooltip_AddNormalLine(GameTooltip, steps[index].text)
+					GameTooltip_AddNormalLine(tooltip, steps[index].text)
 				end
 			end
-			GameTooltip:Show()
+			tooltip:Show()
 		end,
 	})
+	line:SetScript("OnLeave", ns.HideOwnedTooltip)
 end
 
 -- The item names the tracker draws. One that has not loaded is asked for and remembered, so item data that names
@@ -841,7 +1105,7 @@ local function TrackerName(itemID)
 	local name = C_Item.GetItemNameByID(itemID)
 	if not name then
 		waitingNames[itemID] = true
-		C_Item.RequestLoadItemDataByID(itemID)
+		ns.RequestItemData(itemID)
 	end
 	return name
 end
@@ -891,7 +1155,11 @@ local function TrainingSteps(plan)
 				end
 				steps[#steps + 1] = {
 					text = string.format(L["Buy %s at %d"], scrollName, training.usedAt),
+					-- An auction house pattern has no NPC to go to.
 					nearest = function(byTravel)
+						if training.source == "auction" then
+							return nil, L["Auction house"]
+						end
 						return ns.NearestScrollVendor(training.recipeID, byTravel), L["Nearest vendor"]
 					end,
 				}
@@ -899,7 +1167,7 @@ local function TrainingSteps(plan)
 				steps[#steps + 1] = {
 					text = string.format(L["Train %s at %d"], name, training.usedAt),
 					nearest = function(byTravel)
-						return ns.NearestTrainer(profession, training.cap, byTravel), L["Nearest trainer"]
+						return (ns.NearestRecipeTrainer(profession, training.recipeID, byTravel)), L["Nearest trainer"]
 					end,
 				}
 			end
@@ -928,17 +1196,17 @@ local function LayoutEntry(self, entry)
 			or ""
 		local first = steps[1]
 		local npc, label = first.nearest()
-		local line = block:AddObjective("Train", first.text .. more, npc and LINE_TEMPLATE or nil)
+		local line = block:AddObjective("Train", first.text .. more, npc and LineTemplate() or nil)
 		if npc then
 			Waypointed(line, first.text, label, function()
 				return (first.nearest(true))
-			end, first.quest and true, steps)
+			end, steps)
 		end
 	end
 	local shown = 0
 	for _, item in ipairs(entry.items) do
-		local have = ns.Have(item.itemID)
-		if have < item.need then
+		local have = ns.RouteDemand.Held(item)
+		if have == nil or have < item.need then
 			if shown == MAX_OBJECTIVES then
 				block:AddObjective("Extra", "...", nil, nil, OBJECTIVE_DASH_STYLE_HIDE)
 				break
@@ -949,15 +1217,22 @@ local function LayoutEntry(self, entry)
 				name = string.format(L["item %d"], item.itemID)
 			end
 			local gather = item.source == "gather" and string.format(" |cff808080(%s)|r", L["gather"]) or ""
-			local vendor = item.source == "vendor" and ns.NearestVendor(item.itemID)
-			local text = string.format("%d/%d %s%s", have, item.need, name, gather)
-			local line = block:AddObjective(item.itemID, text, vendor and LINE_TEMPLATE or nil)
+			local vendor = ns.RouteDemand.Vendors(item)[1]
+			local text = string.format("%s/%d %s%s", have == nil and "?" or tostring(have), item.need, name, gather)
+			local objective = item.allocatedPrice
+					and (item.source .. item.itemID .. ":" .. (item.allocatedPrice.vendor or 0))
+				or item.itemID
+			local line = block:AddObjective(objective, text, vendor and LineTemplate() or nil)
 			if vendor then
-				local itemID = item.itemID
 				Waypointed(line, name, L["Nearest vendor"], function()
-					return ns.NearestVendor(itemID, true)
+					return ns.RouteDemand.Vendors(item, true)[1]
 				end)
-				block.vendorMissing[#block.vendorMissing + 1] = { name = name, itemID = item.itemID, vendor = vendor }
+				block.vendorMissing[#block.vendorMissing + 1] = {
+					name = name,
+					itemID = item.itemID,
+					vendor = vendor,
+					selected = item.allocatedPrice ~= nil and item.allocatedPrice.vendor ~= nil,
+				}
 			end
 		end
 	end
@@ -990,10 +1265,20 @@ end
 local function CreateModule()
 	-- ForeverCore builds and attaches the section after saved variables load, so no tracker frame, no shared host
 	-- and no old table is this file's problem: core records the first two and offers the third once. The column's
-	-- scale, Lock and position were SkillUp's before Forever Core kept them, so the player keeps the layout they
+	-- scale, Lock and position were SkillUp's before ForeverCore kept them, so the player keeps the layout they
 	-- chose.
 	local created = ForeverCore.TrackerSection.Create("SkillUpForeverObjectiveTracker", ModuleMixin, {
 		header = ModuleMixin.headerText,
+		show = {
+			get = function()
+				return ns.db.showTracker
+			end,
+			set = function(shown)
+				ns.SetOption("showTracker", shown)
+			end,
+			where = L["Show tracked professions"],
+		},
+		contract = { menu = TrackerMenu },
 		legacy = function()
 			return ns.db
 		end,
@@ -1009,12 +1294,20 @@ local function CreateModule()
 	---@cast created SkillUpTrackerModule
 	module = created
 	-- A fresh session writes each tracked route's Auctionator list once.
-	EventUtil.ContinueAfterAllEvents(function()
-		C_Timer.After(0, SyncAuctionator)
+	ns.AfterEvents(function()
+		C_Timer.After(0, ns.SyncAuctionShoppingLists)
 	end, "PLAYER_ENTERING_WORLD", "VARIABLES_LOADED")
 end
 
 function ns.InitShopping()
 	CreateModule()
 	ns.WhenStale("tracker", RefreshTracker)
+	ns.WhenEvent("AUCTION_HOUSE_CLOSED", function()
+		if keptListsDeferred then
+			keptListsDeferred = false
+			ns.SyncAuctionShoppingLists()
+		end
+	end)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

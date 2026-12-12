@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -23,10 +23,10 @@ local BAR_INSET = 6
 local SOURCE_SIZE = 16
 local LINE_HEIGHT = 24
 local LINE_ICON = 18
+local LINE_INSET = 8
 local BAND_HEIGHT = 30
 local BAND_BAR_WIDTH = 170
 local BAND_BAR_HEIGHT = 29
-local HEADING_HEIGHT = 26
 local MESSAGE_MIN_HEIGHT = 20
 -- Room kept on the right for the scroll bar, so the rows line up with or without it.
 local SCROLL_BAR_WIDTH = 18
@@ -34,7 +34,6 @@ local SCROLL_BAR_WIDTH = 18
 local MESSAGE_PADDING = 12
 
 local ROW_TEMPLATE = "SkillUpForeverListRowTemplate"
-local HEADING_TEMPLATE = "SkillUpForeverListHeadingTemplate"
 local MESSAGE_TEMPLATE = "SkillUpForeverListMessageTemplate"
 local BAND_TEMPLATE = "SkillUpForeverListBandTemplate"
 local LINE_TEMPLATE = "SkillUpForeverListLineTemplate"
@@ -57,9 +56,9 @@ ns.WhenStale("tooltip", Stale)
 ---@param row SkillUpListRow
 local function ShowTooltip(row)
 	staleTooltip = false
-	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-	row.tooltip(GameTooltip)
-	GameTooltip:Show()
+	local tooltip = ns.OwnTooltip(row, "ANCHOR_RIGHT")
+	row.tooltip(tooltip)
+	tooltip:Show()
 end
 
 ---@param row SkillUpListRow
@@ -90,12 +89,12 @@ local function Wire(frame)
 	frame:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 	frame.UpdateTooltip = UpdateTooltip
 	frame:SetScript("OnEnter", OnEnter)
-	frame:SetScript("OnLeave", GameTooltip_Hide)
+	frame:SetScript("OnLeave", ns.HideOwnedTooltip)
 	frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	frame:SetScript("OnClick", function(_, button)
 		if button == "RightButton" then
 			if frame.menu then
-				GameTooltip_Hide()
+				ns.HideOwnedTooltip(frame)
 				ForeverCore.ContextMenu(frame, frame.menu)
 			end
 		elseif frame.click then
@@ -156,7 +155,10 @@ local function BuildRow(row)
 	fill:SetAtlas("common-stat-bar-white")
 	row.Bar:SetStatusBarTexture(fill)
 	row.BarMask = MaskBarFill(row.Bar, fill, row.BarBg)
-	row.BarText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	-- The StatusBar is a child frame, so its fill draws over the row's own layers. Its count is drawn
+	-- on the bar itself, above the fill, as the native progress bar draws its text.
+	row.BarText = row.Bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	ns.Pages.ScaleReagentText(row.BarText)
 	row.BarText:SetPoint("CENTER", row.Bar, "CENTER", 0, 0)
 	row.BarBg:Hide()
 	row.Bar:Hide()
@@ -242,19 +244,6 @@ local function InitializeRow(row, elementData)
 	row:EnableMouse(entry.tooltip ~= nil or entry.click ~= nil or entry.menu ~= nil)
 end
 
----@param heading SkillUpListHeading
----@param elementData SkillUpListElement
-local function InitializeHeading(heading, elementData)
-	if not built[heading] then
-		built[heading] = true
-		heading.kind = "heading"
-		heading.Text = heading:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		heading.Text:SetPoint("BOTTOMLEFT", heading, "BOTTOMLEFT", 6, 4)
-	end
-	heading.Text:SetText(elementData.text)
-	heading.Text:SetTextColor(NORMAL_FONT_COLOR:GetRGB())
-end
-
 ---@param message SkillUpListMessage
 ---@param elementData SkillUpListElement
 local function InitializeMessage(message, elementData)
@@ -264,8 +253,10 @@ local function InitializeMessage(message, elementData)
 		message.Text = message:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		message.Text:SetWordWrap(true)
 		message.Text:SetJustifyH("LEFT")
+		-- Top corners only: the text's height is its own wrapped lines'. A RIGHT anchor tied it to the row's middle,
+		-- so the row's measured height capped it and a rounding short cut the last line to "..." (#869).
 		message.Text:SetPoint("TOPLEFT", message, "TOPLEFT", 6, -4)
-		message.Text:SetPoint("RIGHT", message, "RIGHT", -6, 0)
+		message.Text:SetPoint("TOPRIGHT", message, "TOPRIGHT", -6, -4)
 	end
 	message.Text:SetText(elementData.text)
 	message.Text:SetTextColor((elementData.color or GRAY_FONT_COLOR):GetRGB())
@@ -307,10 +298,14 @@ local function InitializeBand(band, elementData)
 	band.BarBg:SetSize(band.BarWidth, band.BarHeight)
 	local span = math.max(elementData.cap - elementData.from, 0)
 	local done = math.max(0, math.min(elementData.skill or 0, elementData.cap) - elementData.from)
-	local filled = span > 0 and (band.BarWidth - 2 * BAR_INSET) * math.min(done / span, 1) or 0
+	-- The client's own ColoredProgressBarTemplate crops the fill to the same fraction as its width, so
+	-- an empty fill draws no texture at all; a zero width alone is not empty on a texture with an atlas.
+	local fraction = span > 0 and math.min(math.max(done / span, 0), 1) or 0
 	band.BarFill:ClearAllPoints()
 	band.BarFill:SetPoint("LEFT", band.BarBg, "LEFT", BAR_INSET, 0)
-	band.BarFill:SetSize(filled, BAR_FILL_HEIGHT)
+	band.BarFill:SetSize((band.BarWidth - 2 * BAR_INSET) * fraction, BAR_FILL_HEIGHT)
+	band.BarFill:SetTexCoord(0, fraction, 1, 0)
+	band.BarFill:SetShown(fraction > 0)
 	band.BarText:SetFormattedText("%d/%d", done, span)
 end
 
@@ -320,14 +315,13 @@ local function BuildLine(line)
 	line.kind = "line"
 	Wire(line)
 	line.Icon = line:CreateTexture(nil, "ARTWORK")
-	line.Icon:SetPoint("LEFT", 8, 0)
-	line.Text = line:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	line.Text:SetJustifyH("LEFT")
-	line.Text:SetPoint("LEFT", line.Icon, "RIGHT", 8, 0)
-	line.Text:SetPoint("RIGHT", line, "RIGHT", -8, 0)
+	line.Icon:SetPoint("LEFT", LINE_INSET, 0)
 	line.Detail = line:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	line.Detail:SetJustifyH("RIGHT")
-	line.Detail:SetPoint("RIGHT", line, "RIGHT", -8, 0)
+	line.Detail:SetPoint("RIGHT", line, "RIGHT", -LINE_INSET, 0)
+	line.Text = line:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	line.Text:SetJustifyH("LEFT")
+	line.Text:SetPoint("LEFT", line.Icon, "RIGHT", LINE_INSET, 0)
 end
 
 ---@param line SkillUpListLine
@@ -350,6 +344,14 @@ local function InitializeLine(line, elementData)
 	line.Detail:SetText(entry.detail or "")
 	line.Detail:SetShown(entry.detail ~= nil)
 	line.Detail:SetTextColor((entry.detailColor or GRAY_FONT_COLOR):GetRGB())
+	-- The name stops short of the price, so a long name truncates rather than running under it.
+	line.Text:SetPoint(
+		"RIGHT",
+		entry.detail and line.Detail or line,
+		entry.detail and "LEFT" or "RIGHT",
+		entry.detail and -6 or -LINE_INSET,
+		0
+	)
 	line.tooltip = entry.tooltip
 	line.click = entry.click
 	line.menu = entry.menu
@@ -383,8 +385,6 @@ function ns.CreateList(parent)
 			return BAND_HEIGHT
 		elseif elementData.kind == "line" then
 			return LINE_HEIGHT
-		elseif elementData.kind == "heading" then
-			return HEADING_HEIGHT
 		end
 		local width = scrollBox:GetWidth() - MESSAGE_PADDING
 		if width > 0 then
@@ -400,8 +400,6 @@ function ns.CreateList(parent)
 			factory(BAND_TEMPLATE, InitializeBand)
 		elseif elementData.kind == "line" then
 			factory(LINE_TEMPLATE, InitializeLine)
-		elseif elementData.kind == "heading" then
-			factory(HEADING_TEMPLATE, InitializeHeading)
 		else
 			factory(MESSAGE_TEMPLATE, InitializeMessage)
 		end
@@ -410,14 +408,20 @@ function ns.CreateList(parent)
 
 	---@class SkillUpList
 	local list = { rows = {}, scrollBox = scrollBox }
+	local measuredWidth
+
+	-- Messages are measured at the width the list has when it is drawn. The window can settle wider or narrower
+	-- after that (ForeverCore sizes it for the selected page), so a new width measures them again (#869). The hook
+	-- sits on the parent the scroll box is pinned to: the scroll box's own full update resets its OnSizeChanged
+	-- script, which drops any hook on it.
+	parent:HookScript("OnSizeChanged", function()
+		if #list.rows > 0 and scrollBox:GetWidth() ~= measuredWidth then
+			list:Finish()
+		end
+	end)
 
 	function list:Begin()
 		self.rows = {}
-	end
-
-	---@param text string
-	function list:Heading(text)
-		self.rows[#self.rows + 1] = { kind = "heading", text = text }
 	end
 
 	---@param text string
@@ -445,7 +449,11 @@ function ns.CreateList(parent)
 	end
 
 	function list:Finish()
+		measuredWidth = self.scrollBox:GetWidth()
+		---@diagnostic disable-next-line: param-type-mismatch
 		self.scrollBox:SetDataProvider(CreateDataProvider(self.rows), ScrollBoxConstants.RetainScrollPosition)
 	end
 	return list
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -10,28 +10,28 @@ local L = ns.L
 -- what its reagents still lack for that many (#142). It only searches; buying stays the player's.
 
 local CALLER = "SkillUp Forever"
--- Where a reagent's price comes from, as the route's shopping list groups it: only the auction house's, the
--- unpriced ones a gatherable stays with Buy reagents on, and the unpriced are searched there, as with the
--- route's own Auctionator list.
-local AUCTION_SOURCES = { auctionator = true, auction = true }
-
--- How many of a recipe to search reagents for: the crafts the route plans for it, else one.
+-- How many of a recipe to search reagents for. Wait only if there is a route to plan.
 ---@param recipeID integer
----@return integer
+---@return integer?
 function ns.PlannedCrafts(recipeID)
 	local recipe = ns.RecipeData[recipeID]
 	local profession = recipe and ns.RouteProfessions()[recipe.skillLine]
+	if not profession then
+		return 1
+	end
+	local plan = ns.TrackedPlan(profession)
+	if not plan then
+		return nil
+	end
 	local total = 0
-	if profession then
-		for _, craft in ipairs(ns.PlanRoute(profession).crafts) do
-			if craft.recipeID == recipeID then
-				total = total + craft.crafts
-			end
-			-- A recipe the route makes reagents with counts its sub-crafts too.
-			for _, sub in ipairs(craft.subcrafts or {}) do
-				if sub.recipeID == recipeID then
-					total = total + sub.crafts
-				end
+	for _, craft in ipairs(plan.crafts) do
+		if craft.recipeID == recipeID then
+			total = total + craft.crafts
+		end
+		-- A recipe the route makes reagents with counts its sub-crafts too.
+		for _, sub in ipairs(craft.subcrafts or {}) do
+			if sub.recipeID == recipeID then
+				total = total + sub.crafts
 			end
 		end
 	end
@@ -50,11 +50,20 @@ function ns.ReagentShortfall(recipeID, count)
 	for _, reagent in ipairs(ns.Reagents(recipeID) or {}) do
 		local missing = reagent.quantity * count - ns.Have(reagent.itemID)
 		local source = ns.PriceSource(reagent.itemID)
+		local stock, overflow = ns.LimitedReagentPrice(reagent.itemID)
+		local fromVendor = 0
+		if missing > 0 and stock and overflow then
+			fromVendor = math.min(missing, stock)
+			missing = missing - fromVendor
+			source = overflow.source
+		end
 		-- With Buy reagents on, a material you gather is priced as gathered only while nothing prices it: search it.
 		local buying = source == "gather" and ns.CollectMode() == "auction"
-		if missing > 0 and (source == nil or AUCTION_SOURCES[source] or buying) then
+		if missing > 0 and (source == nil or ns.Model.ShoppingSource(source) == "auction" or buying) then
 			short[#short + 1] = { itemID = reagent.itemID, count = missing }
-		elseif missing > 0 then
+			missing = 0
+		end
+		if missing > 0 or fromVendor > 0 then
 			elsewhere = elsewhere + 1
 		end
 	end
@@ -65,51 +74,12 @@ end
 -- still short, so buying one starts the round again rather than skipping the next.
 local nextIndex, nextKey = 1, nil
 
--- Searches the auction house for what `count` crafts of the recipe still lack. With Auctionator, one shopping
--- list of exact names with quantities, searched at once; without it, the game's own search box gets the next
--- missing reagent's name on each call. Returns how it searched: "auctionator", "game" with the reagent it put in
--- the box, "loading" with a reagent whose name the client is still loading, "unfilled" with the reagent the
--- auction house declined (closed, or not on its Buy tab), "elsewhere" when only vendor or gathered reagents are
--- short, or "none".
 ---@param recipeID integer
 ---@param count integer
----@return 'auctionator'|'game'|'loading'|'unfilled'|'elsewhere'|'none'
----@return SkillUpShoppingItem?
-function ns.SearchReagents(recipeID, count)
-	local short, elsewhere = ns.ReagentShortfall(recipeID, count)
-	if #short == 0 then
-		return elsewhere > 0 and "elsewhere" or "none"
-	end
-	if ns.HasAuctionator() then
-		local api = Auctionator.API.v1
-		ns.WithItemNames(short, function()
-			-- Names can arrive after the auction house has closed; Auctionator searches only while it is open.
-			if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
-				return
-			end
-			ns.core.SafeCall("auction house reagent search", function()
-				local searches, names, advanced = {}, {}, {}
-				for _, item in ipairs(short) do
-					local name = assert(C_Item.GetItemNameByID(item.itemID))
-					names[#names + 1] = name
-					local request = { searchString = name, isExact = true, quantity = item.count }
-					advanced[#advanced + 1] = request
-					searches[#searches + 1] = api.ConvertToSearchString(CALLER, request)
-				end
-				local listName = ns.AuctionListName("crafting")
-				if listName then
-					api.CreateShoppingList(CALLER, listName, searches)
-				end
-				-- MultiSearchAdvanced keeps the quantities; an older Auctionator searches the exact names.
-				if api.MultiSearchAdvanced then
-					api.MultiSearchAdvanced(CALLER, advanced)
-				elseif api.MultiSearchExact then
-					api.MultiSearchExact(CALLER, names)
-				end
-			end)
-		end)
-		return "auctionator"
-	end
+---@param short SkillUpShoppingItem[]
+---@return 'game'|'loading'|'unfilled'
+---@return SkillUpShoppingItem
+local function SearchGame(recipeID, count, short)
 	local parts = { tostring(recipeID), tostring(count) } ---@type string[]
 	for _, item in ipairs(short) do
 		parts[#parts + 1] = item.itemID .. ":" .. item.count
@@ -121,7 +91,7 @@ function ns.SearchReagents(recipeID, count)
 	local item = short[nextIndex]
 	local name = C_Item.GetItemNameByID(item.itemID)
 	if not name then
-		C_Item.RequestLoadItemDataByID(item.itemID)
+		ns.RequestItemData(item.itemID)
 		return "loading", item
 	end
 	-- The auction house's own public setter, which Blizzard's item clicks use: it fills the search box and
@@ -138,65 +108,89 @@ function ns.SearchReagents(recipeID, count)
 	return "game", item
 end
 
--- Price the tracked routes once per visit. Vendor fallbacks remain candidates: an auction may be cheaper.
--- Auctionator reports whole days, so zero is its current observation and anything older needs a refresh.
-local visit = 0
-local visitSearched = false
+---@return SkillUpAuctionatorAPI?
+local function SearchAPI()
+	local api = ns.HasAuctionator() and Auctionator.API.v1
+	if
+		api
+		and api.GetShoppingListItems
+		and (api.MultiSearchAdvanced or api.MultiSearchExact)
+		and _G.AUCTIONATOR_L_TEMPORARY_LOWER_CASE
+	then
+		return api
+	end
+end
 
-local function PriceRoute()
-	if visitSearched or ns.db.auctionSearch == false or ns.CollectMode() ~= "auction" or not ns.HasAuctionator() then
-		return
-	end
-	local api = Auctionator.API.v1
-	if not (api.GetAuctionPriceByItemID and (api.MultiSearchAdvanced or api.MultiSearchExact)) then
-		return
-	end
-	local needs = {}
-	for _, entry in ipairs(ns.TrackedNeeds()) do
-		for _, item in ipairs(entry.items) do
-			needs[item.itemID] = (needs[item.itemID] or 0) + item.need
+---@param api SkillUpAuctionatorAPI
+---@param short SkillUpShoppingItem[]
+---@param listName string?
+---@param routePrices boolean?
+---@return boolean
+local function SubmitSearch(api, short, listName, routePrices)
+	local searches, names, advanced, exact = {}, {}, {}, {}
+	for index, item in ipairs(short) do
+		local name = assert(C_Item.GetItemNameByID(item.itemID))
+		local request = { searchString = name, isExact = true, quantity = item.count }
+		names[index], advanced[index] = name, request
+		if listName or api.MultiSearchAdvanced then
+			searches[index] = api.ConvertToSearchString(CALLER, request)
+		end
+		if not api.MultiSearchAdvanced then
+			-- MultiSearchExact stores each name wrapped in quotes, without a quantity.
+			exact[index] = '"' .. name .. '"'
 		end
 	end
-	local short = {}
-	for itemID, needed in pairs(needs) do
-		local missing = needed - ns.Have(itemID)
-		local price = api.GetAuctionPriceByItemID(CALLER, itemID)
-		local age = api.GetAuctionAgeByItemID and api.GetAuctionAgeByItemID(CALLER, itemID)
-		if missing > 0 and (price == nil or age == nil or age > 0) then
-			short[#short + 1] = { itemID = itemID, count = missing }
+	return ns.SearchAuctionator(api.MultiSearchAdvanced and searches or exact, function(caller)
+		if listName then
+			ns.WriteOwnedAuctionList(listName, searches)
 		end
-	end
+		if api.MultiSearchAdvanced then
+			api.MultiSearchAdvanced(caller, advanced)
+		elseif api.MultiSearchExact then
+			api.MultiSearchExact(caller, names)
+		end
+	end, routePrices)
+end
+
+-- Search the shortfall in Auctionator or fill the game's search box one reagent at a time.
+-- "pending" means the Auctionator request is waiting for item names.
+---@param recipeID integer
+---@param count integer
+---@return 'auctionator'|'pending'|'game'|'loading'|'unfilled'|'elsewhere'|'none'
+---@return SkillUpShoppingItem?
+function ns.SearchReagents(recipeID, count)
+	local short, elsewhere = ns.ReagentShortfall(recipeID, count)
 	if #short == 0 then
-		return
+		return elsewhere > 0 and "elsewhere" or "none"
 	end
-	table.sort(short, function(a, b)
-		return a.itemID < b.itemID
-	end)
-	visitSearched = true
-	local requestedVisit = visit
+	local api = SearchAPI()
+	if not api then
+		return SearchGame(recipeID, count, short)
+	end
+	if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+		return "unfilled", short[1]
+	end
+
+	---@type 'auctionator'|'pending'|'game'|'loading'|'unfilled'
+	local how = "pending"
+	---@type SkillUpShoppingItem?
+	local reagent
 	ns.WithItemNames(short, function()
-		if
-			requestedVisit ~= visit
-			or ns.db.auctionSearch == false
-			or ns.CollectMode() ~= "auction"
-			or not (AuctionHouseFrame and AuctionHouseFrame:IsShown())
-		then
+		if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+			how, reagent = "unfilled", short[1]
 			return
 		end
-		ns.core.SafeCall("auction house route prices", function()
-			local advanced, names = {}, {}
-			for _, item in ipairs(short) do
-				local name = assert(C_Item.GetItemNameByID(item.itemID))
-				names[#names + 1] = name
-				advanced[#advanced + 1] = { searchString = name, isExact = true, quantity = item.count }
-			end
-			if api.MultiSearchAdvanced then
-				api.MultiSearchAdvanced(CALLER, advanced)
-			else
-				api.MultiSearchExact(CALLER, names)
-			end
+		local ok, submitted = ns.core.SafeCall("auction house reagent search", function()
+			local listName = ns.db.auctionShoppingLists ~= false and ns.AuctionListName("crafting") or nil
+			return SubmitSearch(api, short, listName)
 		end)
+		if ok and submitted then
+			how = "auctionator"
+		else
+			how, reagent = SearchGame(recipeID, count, short)
+		end
 	end)
+	return how, reagent
 end
 
 -- A closed auction house starts the next visit's round from the first reagent.
@@ -209,11 +203,176 @@ end
 ---@field Count EditBox
 ---@field Crafts FontString
 ---@field Search Button
+---@field PriceRoute Button
 
 ---@type SkillUpAuctionBar?
 local bar
+---@type SkillUpSchematicForm?
+local form
 ---@type integer?
 local recipeID
+
+-- A count the player types takes priority over the route's own, for this recipe and auction visit.
+local seeded = false
+
+-- The recipe the crafting page's schematic shows now. Another addon can change it by its own path, without the
+-- client's selection event, so every read goes through the schematic rather than a value cached from one event.
+---@return integer?
+local function ShownRecipeID()
+	local info = form and form.GetRecipeInfo and form:GetRecipeInfo()
+	return info and info.recipeID
+end
+
+-- Take a new recipe: its count starts unseeded, so it is filled from that recipe's route step.
+---@param id integer?
+local function SyncRecipe(id)
+	if id ~= recipeID then
+		recipeID, seeded = id, false
+		if bar then
+			bar.Count:SetText("")
+		end
+	end
+end
+
+-- Fill the count from the ready route once per recipe and auction visit. A count the player types takes priority.
+local function SeedCount()
+	if not (bar and recipeID and not seeded) then
+		return
+	end
+	local crafts = ns.PlannedCrafts(recipeID)
+	if crafts then
+		bar.Count:SetText(tostring(crafts))
+		seeded = true
+	end
+end
+
+---@return SkillUpAuctionatorAPI?
+local function RoutePriceAPI()
+	local api = SearchAPI()
+	if api and api.RegisterForDBUpdate then
+		return api
+	end
+end
+
+-- Auctionator clears the frame flags before it finishes filing the scan in its database.
+local activeScans = {}
+
+---@param events SkillUpAuctionatorScanEvents?
+local function WatchAuctionatorScan(events)
+	local bus = Auctionator and Auctionator.EventBus
+	if not (bus and events) then
+		return
+	end
+	bus:Register({
+		ReceiveEvent = function(_, event)
+			activeScans[events.ScanStart] = event == events.ScanStart or nil
+		end,
+	}, { events.ScanStart, events.ScanComplete, events.ScanFailed })
+end
+
+if Auctionator then
+	WatchAuctionatorScan(Auctionator.FullScan and Auctionator.FullScan.Events)
+	WatchAuctionatorScan(Auctionator.IncrementalScan and Auctionator.IncrementalScan.Events)
+end
+
+local function AuctionatorBusy()
+	-- AuctionatorAutoscan reads the automatic list search preference. The frames own the live state.
+	local full = _G.AuctionatorFullScanFrame
+	local incremental = _G.AuctionatorIncrementalScanFrame
+	local shopping = _G.AuctionatorShoppingFrame
+	return next(activeScans) ~= nil
+		or (full and full.inProgress)
+		or (incremental and incremental.doingFullScan)
+		or (shopping and shopping.searchRunning)
+end
+
+---@param plan SkillUpPlan
+---@return SkillUpShoppingItem[]
+local function RoutePriceReagents(plan)
+	local counts = {}
+	for _, item in ipairs(ns.RouteReagents(plan, true)) do
+		local price = item.allocatedPrice or ns.Price(item.itemID)
+		if not price or price.unknown or ns.StaleAuctionPrice(price) then
+			counts[item.itemID] = (counts[item.itemID] or 0) + item.need
+		end
+	end
+	-- A recipe left out for its missing price has no planned quantities. Use its one-craft quantity.
+	local unpriced = {}
+	for _, itemID in ipairs(ns.UnpricedReagents(plan)) do
+		unpriced[itemID] = true
+	end
+	for _, id in ipairs(plan.unpricedRecipes) do
+		for _, reagent in ipairs(ns.Reagents(id) or {}) do
+			local itemID = reagent.itemID
+			if unpriced[itemID] then
+				counts[itemID] = math.max(counts[itemID] or 0, reagent.quantity)
+			end
+		end
+	end
+	local short = {}
+	for itemID, count in pairs(counts) do
+		if count > 0 then
+			short[#short + 1] = { itemID = itemID, count = count }
+		end
+	end
+	table.sort(short, function(a, b)
+		return a.itemID < b.itemID
+	end)
+	return short
+end
+
+local function OnPriceRoute()
+	local api = RoutePriceAPI()
+	if not (api and AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+		return
+	end
+	if AuctionatorBusy() then
+		ns.Print(L["Wait for Auctionator to finish searching."])
+		return
+	end
+	SyncRecipe(ShownRecipeID())
+	local recipe = recipeID and ns.RecipeData[recipeID]
+	local profession = recipe and ns.RouteProfessions()[recipe.skillLine]
+	local short = profession and RoutePriceReagents(ns.PlanRoute(profession)) or {}
+	if #short == 0 then
+		ns.Print(L["No missing or old reagent prices."])
+		return
+	end
+	local loaded = true
+	for _, item in ipairs(short) do
+		if not C_Item.GetItemNameByID(item.itemID) then
+			ns.RequestItemData(item.itemID)
+			loaded = false
+		end
+	end
+	if not loaded then
+		ns.Print(L["the reagent names are still loading; search again in a moment."])
+		return
+	end
+	local ok, submitted = ns.core.SafeCall("auction house route prices", function()
+		ns.ExpectRoutePrices(short, profession and profession.skillLine)
+		return SubmitSearch(api, short, nil, true)
+	end)
+	if not (ok and submitted) then
+		ns.ExpectRoutePrices({})
+		ns.Print(L["Auctionator could not start the route search."])
+	end
+end
+
+local function ShowPriceRouteTooltip(button)
+	local tooltip = ns.OwnTooltip(button, "ANCHOR_TOP")
+	GameTooltip_SetTitle(tooltip, L["Price route"])
+	GameTooltip_AddNormalLine(
+		tooltip,
+		L["Search for missing or old reagent prices using a temporary Auctionator shopping list."]
+	)
+	if not RoutePriceAPI() then
+		GameTooltip_AddNormalLine(tooltip, L["Price route requires Auctionator."])
+	elseif AuctionatorBusy() then
+		GameTooltip_AddNormalLine(tooltip, L["Wait for Auctionator to finish searching."])
+	end
+	tooltip:Show()
+end
 
 -- The count typed into the bar, at least one.
 ---@return integer
@@ -223,63 +382,76 @@ local function Count()
 end
 
 local function ShowSearchTooltip(button)
+	SyncRecipe(ShownRecipeID())
 	if not recipeID then
 		return
 	end
-	GameTooltip:SetOwner(button, "ANCHOR_TOP")
-	GameTooltip_SetTitle(GameTooltip, L["Reagents still needed"])
+	SeedCount()
+	local tooltip = ns.OwnTooltip(button, "ANCHOR_TOP")
+	GameTooltip_SetTitle(tooltip, L["Reagents still needed"])
 	local short, elsewhere = ns.ReagentShortfall(recipeID, Count())
 	for _, item in ipairs(short) do
 		local name = C_Item.GetItemNameByID(item.itemID) or string.format(L["item %d"], item.itemID)
-		GameTooltip:AddDoubleLine(name, tostring(item.count), 1, 1, 1, 1, 1, 1)
+		tooltip:AddDoubleLine(name, tostring(item.count), 1, 1, 1, 1, 1, 1)
 	end
 	if elsewhere > 0 then
-		GameTooltip_AddNormalLine(GameTooltip, L["The rest comes from a vendor or your gathering."])
+		GameTooltip_AddNormalLine(tooltip, L["The rest comes from a vendor or your gathering."])
 	end
 	if #short == 0 and elsewhere == 0 then
-		GameTooltip_AddNormalLine(GameTooltip, L["Your bags and bank have enough."])
+		GameTooltip_AddNormalLine(tooltip, L["Your bags and bank have enough."])
 	elseif #short > 0 then
 		local recipe = ns.RecipeData[recipeID]
 		local profession = recipe and ns.RouteProfessions()[recipe.skillLine]
-		local listName = profession and ns.AuctionListName(profession.name)
-		GameTooltip_AddNormalLine(GameTooltip, ns.AuctionListNote(listName and { listName } or nil))
+		-- The route's list when SkillUp keeps one, else the crafting list it previously created.
+		local listName = profession and ns.KeptAuctionList(recipe.skillLine, profession.name)
+			or ns.OwnedAuctionListName("crafting")
+		local note = ns.AuctionListNote(listName and { listName } or nil)
+		if note then
+			GameTooltip_AddNormalLine(tooltip, note)
+		end
 	end
-	GameTooltip:Show()
+	tooltip:Show()
 end
 
--- The count is filled in from the route when the bar comes into view for a recipe, not on every selection: the
--- route is planned only at the auction house, and a count the player typed stays while the bar is up.
-local seeded = false
-
-local function Refresh()
+-- Fill the count from the ready route once per recipe and auction visit. A count the player types takes priority.
+local function Redraw()
 	if not bar then
 		return
 	end
 	local atAuction = AuctionHouseFrame and AuctionHouseFrame:IsShown()
 	local reagents = recipeID and ns.Reagents(recipeID)
-	local shown = ns.db.auctionSearch and atAuction and reagents ~= nil and #reagents > 0 or false
-	if shown and not seeded and recipeID then
-		bar.Count:SetText(tostring(ns.PlannedCrafts(recipeID)))
-		seeded = true
-	elseif not shown then
+	-- A linked or guild window cannot craft, and its bottom strip holds the linked view's own lines and other
+	-- addons' rows where this bar sits (#1189). Show it only in the player's own profession window.
+	local ownWindow = not (C_TradeSkillUI.IsTradeSkillLinked() or C_TradeSkillUI.IsTradeSkillGuild())
+	local shown = ns.db.auctionSearch and atAuction and ownWindow and reagents ~= nil and #reagents > 0 or false
+	if shown then
+		SeedCount()
+	elseif seeded then
+		bar.Count:SetText("")
 		seeded = false
 	end
-	bar:SetShown(shown)
+	bar:SetShown(shown and not ns.IsRecipePreviewShown())
+end
+
+local function Refresh()
+	SyncRecipe(ShownRecipeID())
+	Redraw()
 end
 
 ---@param info TradeSkillRecipeInfo?
 local function OnRecipeSelected(_, info)
-	local id = info and info.recipeID
-	if id ~= recipeID then
-		recipeID, seeded = id, false
-	end
-	Refresh()
+	-- The event's own recipe updates the row at once: the crafting page may hear the same event after us, so the
+	-- schematic can still show the previous recipe here. Later reads ask the schematic again.
+	SyncRecipe(info and info.recipeID or ShownRecipeID())
+	Redraw()
 end
 
 local function OnSearch()
+	SyncRecipe(ShownRecipeID())
 	if not recipeID then
 		return
 	end
+	SeedCount()
 	local how, item = ns.SearchReagents(recipeID, Count())
 	if how == "none" then
 		ns.Print(L["your bags and bank already hold the reagents for that many."])
@@ -296,29 +468,39 @@ local function OnSearch()
 end
 
 function ns.AttachAuctionSearch()
+	if bar then
+		return
+	end
 	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
 	---@cast page SkillUpCraftingPage
-	local form = page and page.SchematicForm
-	if bar or not page or not form then
+	form = page and page.SchematicForm
+	if not page or not form then
 		return
 	end
 	bar = CreateFrame("Frame", nil, page) --[[@as SkillUpAuctionBar]]
-	bar:SetSize(250, 26)
-	-- Beside the page's own Create All button, below the recipe, clear of its Track Recipe checkbox.
-	if page.CreateAllButton then
-		bar:SetPoint("RIGHT", page.CreateAllButton, "LEFT", -12, 0)
-	else
-		bar:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 160, 8)
-	end
+	bar:SetHeight(26)
+	bar:SetFrameStrata(page:GetFrameStrata())
+	bar:SetFrameLevel(math.max(page:GetFrameLevel(), form:GetFrameLevel()) + 1)
+	bar:SetClipsChildren(true)
+	-- Use the schematic's full width above the Track Recipe footer. On the native window, Create All
+	-- starts at the schematic's left edge, leaving no room for a row beside it.
+	bar:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 4, 38)
+	bar:SetPoint("BOTTOMRIGHT", form, "BOTTOMRIGHT", -4, 38)
 	bar.Label = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	bar.Label:SetPoint("LEFT", bar, "LEFT", 0, 0)
 	bar.Label:SetText(L["Reagents for"])
+	bar.Label:SetJustifyH("LEFT")
+	bar.Label:SetWordWrap(false)
 	bar.Count = CreateFrame("EditBox", nil, bar, "InputBoxTemplate") --[[@as EditBox]]
 	bar.Count:SetSize(36, 20)
-	bar.Count:SetPoint("LEFT", bar.Label, "RIGHT", 10, 0)
 	bar.Count:SetAutoFocus(false)
 	bar.Count:SetNumeric(true)
 	bar.Count:SetMaxLetters(4)
+	bar.Count:SetScript("OnTextChanged", function(_, userInput)
+		if userInput then
+			seeded = true
+		end
+	end)
 	bar.Count:SetScript("OnEnterPressed", function(self)
 		self:ClearFocus()
 		OnSearch()
@@ -327,19 +509,42 @@ function ns.AttachAuctionSearch()
 		self:ClearFocus()
 	end)
 	bar.Crafts = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	bar.Crafts:SetPoint("LEFT", bar.Count, "RIGHT", 4, 0)
 	bar.Crafts:SetText(L["crafts"])
+	bar.Crafts:SetWordWrap(false)
 	bar.Search = CreateFrame("Button", nil, bar, "SharedButtonSmallTemplate") --[[@as Button]]
 	bar.Search:SetText(L["Search"])
 	bar.Search:SetSize(bar.Search:GetTextWidth() + 32, 22)
-	bar.Search:SetPoint("LEFT", bar.Crafts, "RIGHT", 10, 0)
 	bar.Search:SetScript("OnClick", OnSearch)
-	-- The row's own width, so a longer translated label grows it leftwards instead of over Create All.
-	bar:SetWidth(
-		bar.Label:GetStringWidth() + 10 + 36 + 4 + bar.Crafts:GetStringWidth() + 10 + bar.Search:GetTextWidth() + 32
-	)
+	bar.PriceRoute = CreateFrame("Button", nil, bar, "SharedButtonSmallTemplate") --[[@as Button]]
+	bar.PriceRoute:SetText(L["Price route"])
+	bar.PriceRoute:SetSize(bar.PriceRoute:GetTextWidth() + 32, 22)
+	bar.PriceRoute:SetPoint("RIGHT", bar, "RIGHT")
+	bar.Search:SetPoint("RIGHT", bar.PriceRoute, "LEFT", -4, 0)
+	bar.PriceRoute:SetEnabled(RoutePriceAPI() ~= nil)
+	bar.PriceRoute:SetMotionScriptsWhileDisabled(true)
+	bar.PriceRoute:SetScript("OnClick", OnPriceRoute)
+	bar.PriceRoute:SetScript("OnEnter", ShowPriceRouteTooltip)
+	bar.PriceRoute:SetScript("OnLeave", ns.HideOwnedTooltip)
+	-- Work left from the fixed-width buttons. Only text gives up space when the schematic gets narrower.
+	local controls = bar.Count:GetWidth() + bar.Search:GetWidth() + bar.PriceRoute:GetWidth() + 4
+	local craftsWidth = bar.Crafts:GetStringWidth()
+	bar.Crafts:SetPoint("RIGHT", bar.Search, "LEFT", -10, 0)
+	bar.Count:SetPoint("RIGHT", bar.Crafts, "LEFT", -4, 0)
+	---@param row SkillUpAuctionBar
+	---@param width number
+	local function Layout(row, width)
+		local textWidth = math.max(0, width - controls - 14)
+		local crafts = math.min(craftsWidth, textWidth)
+		row.Crafts:SetWidth(math.max(1, crafts))
+		row.Crafts:SetShown(crafts >= 1)
+		local label = textWidth - crafts - 10
+		row.Label:SetWidth(math.max(1, label))
+		row.Label:SetShown(label >= 1)
+	end
+	bar:SetScript("OnSizeChanged", Layout)
+	Layout(bar, bar:GetWidth())
 	bar.Search:SetScript("OnEnter", ShowSearchTooltip)
-	bar.Search:SetScript("OnLeave", GameTooltip_Hide)
+	bar.Search:SetScript("OnLeave", ns.HideOwnedTooltip)
 	bar:Hide()
 	EventRegistry:RegisterCallback("ProfessionsRecipeListMixin.Event.OnRecipeSelected", OnRecipeSelected, bar)
 	local info = form.GetRecipeInfo and form:GetRecipeInfo()
@@ -351,11 +556,10 @@ for _, event in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }) do
 	ns.WhenEvent(event, function()
 		if event == "AUCTION_HOUSE_CLOSED" then
 			ForgetRound()
-			visit, visitSearched = visit + 1, false
-		else
-			C_Timer.After(0, PriceRoute)
 		end
 		-- Blizzard shows or hides its frame on the same event; read it a frame later.
 		C_Timer.After(0, Refresh)
 	end)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

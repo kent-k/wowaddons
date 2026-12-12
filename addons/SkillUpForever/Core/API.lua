@@ -1,10 +1,13 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
 	return
 end
 local L = ns.L
+
+-- The public copy runs for every read, so its primitives are locals: a global lookup per copied value is not free.
+local type, next, min = type, next, math.min
 
 -- SkillUpForever.API, version 1: each profession's next steps, recipes and reagents,
 -- read from the same levelling plan the route tab shows, for other addons to draw.
@@ -44,10 +47,12 @@ local cache
 -- [skill line][step index] = picks the step's NPC by travel time, for Navigate.
 ---@type table<integer, table<integer, fun(): integer?>>
 local pickers = {}
-local namesPending = false
+-- Item names the list was built without; only one of these arriving rebuilds it (#846).
+---@type table<integer, true>
+local waitingNames = {}
 
 ns.WhenStale("api", function()
-	namesPending = false
+	waitingNames = {}
 	cache = nil
 	revision = revision + 1
 	hub.Queue()
@@ -66,8 +71,8 @@ local function ItemName(itemID)
 	if name then
 		return name
 	end
-	namesPending = true
-	C_Item.RequestLoadItemDataByID(itemID)
+	waitingNames[itemID] = true
+	ns.RequestItemData(itemID)
 	return string.format(L["item %d"], itemID)
 end
 
@@ -78,7 +83,8 @@ local function OutputItem(recipeID)
 	return recipe and recipe.output and recipe.output.itemID or nil
 end
 
--- "Name, Zone · fee", or the fallback when there is no NPC to name.
+-- "Name, Zone · fee", or the fallback when there is no NPC to name. The separator is the locale's: a font
+-- without a middle dot draws its own (Locales/ruRU.lua, #692).
 ---@param npcID integer?
 ---@param fallback string
 ---@param copper number?
@@ -90,7 +96,7 @@ local function Detail(npcID, fallback, copper)
 		text = where.name .. ", " .. where.label
 	end
 	if copper and copper > 0 then
-		text = text .. " · " .. Money(copper)
+		text = text .. L[" · "] .. Money(copper)
 	end
 	return text
 end
@@ -127,6 +133,8 @@ local function ReagentSource(item)
 		return "gather"
 	elseif item.source == "vendor" then
 		return "vendor"
+	elseif item.source == "auction" and item.allocatedPrice then
+		return "auction"
 	elseif CanCraft(item.itemID) then
 		return "craft"
 	elseif item.source == "auction" then
@@ -137,11 +145,12 @@ end
 -- Getting `count` more of a reagent, the way its price says it is got.
 ---@param itemID integer
 ---@param count number
+---@param price SkillUpPrice?
 ---@return SkillUpAPIStep
 ---@return (fun(): integer?)?
-local function Acquire(itemID, count)
+local function Acquire(itemID, count, price)
 	local name = ItemName(itemID)
-	local price = ns.Price(itemID)
+	price = price or ns.Price(itemID)
 	if price and price.source == "gather" then
 		return {
 			kind = "gather",
@@ -163,10 +172,10 @@ local function Acquire(itemID, count)
 		nav = false,
 	}
 	if price and price.source == "vendor" then
-		local vendor = ns.NearestVendor(itemID)
+		local vendor = price.vendor or ns.NearestVendor(itemID)
 		step.detail, step.nav = Detail(vendor, L["Vendor"], cost), vendor ~= nil
 		return step, vendor and function()
-			return ns.NearestVendor(itemID, true)
+			return price.vendor or ns.NearestVendor(itemID, true)
 		end or nil
 	elseif price then
 		step.detail = Detail(nil, L["Auction house"], cost)
@@ -194,16 +203,44 @@ local function Train(profession, text, cap, fee)
 	end or nil
 end
 
+-- A recipe a trainer teaches: the nearest trainer who teaches that one, never one whose rank cap covers it
+-- but who does not offer it (#722). A recipe only the other faction's trainers teach says so in the detail.
+---@param profession SkillUpProfession
+---@param text string
+---@param training SkillUpPlanTraining
+---@return SkillUpAPIStep
+---@return (fun(): integer?)?
+local function RecipeTrain(profession, text, training)
+	local trainer, known = ns.NearestRecipeTrainer(profession, training.recipeID)
+	local step = {
+		kind = "train",
+		text = text,
+		detail = Detail(
+			trainer,
+			known and L["No trainer of your faction teaches this recipe."]
+				or string.format(L["%s trainer"], profession.name),
+			training.fee
+		),
+		cost = training.fee > 0 and training.fee or nil,
+		nav = trainer ~= nil,
+	}
+	return step,
+		trainer and function()
+			return (ns.NearestRecipeTrainer(profession, training.recipeID, true))
+		end or nil
+end
+
 -- A recipe no trainer teaches: buy its scroll from a vendor, and go to that vendor, not a trainer (#358).
 ---@param training SkillUpPlanTraining
 ---@return SkillUpAPIStep
 ---@return (fun(): integer?)?
 local function Scroll(training)
-	local vendor = ns.NearestScrollVendor(training.recipeID)
+	local auction = training.source == "auction"
+	local vendor = not auction and ns.NearestScrollVendor(training.recipeID) or nil
 	local step = {
 		kind = "train",
 		text = string.format(L["Buy %s"], ItemName(training.scroll)),
-		detail = Detail(vendor, L["Vendor"], training.fee),
+		detail = Detail(vendor, auction and L["Auction house"] or L["Vendor"], training.fee),
 		itemID = training.scroll,
 		spellID = training.recipeID,
 		cost = training.fee > 0 and training.fee or nil,
@@ -266,7 +303,7 @@ end
 ---@return table<integer, fun(): integer?>
 local function Steps(plan)
 	local profession = plan.profession
-	local steps, picks, held = {}, {}, {}
+	local steps, picks = {}, {}
 	---@param step SkillUpAPIStep
 	---@param pick (fun(): integer?)?
 	local function Add(step, pick)
@@ -275,12 +312,25 @@ local function Steps(plan)
 			picks[#steps] = pick
 		end
 	end
+	local acquired = {}
+	---@param inputs SkillUpRawInput[]
+	---@param owner SkillUpSubCraft?
+	local function AcquireInputs(inputs, owner)
+		for _, item in ipairs(inputs) do
+			if not acquired[item] and (not owner or item.owner == owner) then
+				acquired[item] = true
+				Add(Acquire(item.itemID, item.count, item.price)) -- multi-value: the step and its picker
+			end
+		end
+	end
+	local craftIndex = 1
 	for _, walk in ipairs(plan.steps) do
 		if #steps >= MAX_LIMIT then
 			break
 		end
 		local rank, training, craft, subcraft = walk.rank, walk.training, walk.craft, walk.subcraft
 		if subcraft then
+			AcquireInputs(plan.crafts[craftIndex].raw, subcraft)
 			local name = C_Spell.GetSpellName(subcraft.recipeID) or string.format(L["recipe %d"], subcraft.recipeID)
 			Add({
 				kind = "craft",
@@ -303,20 +353,14 @@ local function Steps(plan)
 			if training.scroll then
 				step, pick = Scroll(training)
 			else
-				step, pick = Train(profession, string.format(L["Train %s"], name), training.cap, training.fee)
+				step, pick = RecipeTrain(profession, string.format(L["Train %s"], name), training)
 				step.spellID, step.itemID = training.recipeID, OutputItem(training.recipeID)
 			end
 			Add(step, pick)
 		elseif craft then
 			local recipeID = craft.recipeID
-			for _, reagent in ipairs(ns.Reagents(recipeID) or {}) do
-				local itemID, need = reagent.itemID, reagent.quantity * craft.crafts
-				local have = held[itemID] or ns.Have(itemID)
-				held[itemID] = math.max(have - need, 0)
-				if have < need then
-					Add(Acquire(itemID, need - have)) -- multi-value: the step and its picker
-				end
-			end
+			AcquireInputs(plan.crafts[craftIndex].raw)
+			craftIndex = craftIndex + 1
 			local name = C_Spell.GetSpellName(recipeID) or string.format(L["recipe %d"], recipeID)
 			Add({
 				kind = "craft",
@@ -359,13 +403,17 @@ local function Recipes(plan)
 	return recipes
 end
 
----@param plan SkillUpPlan
+---@param rows SkillUpNeededItem[]
 ---@return SkillUpAPIReagent[]
-local function Reagents(plan)
+local function Reagents(rows)
 	local reagents = {}
-	for _, item in ipairs(ns.RouteReagents(plan)) do
-		reagents[#reagents + 1] =
-			{ itemID = item.itemID, need = item.need, have = ns.Have(item.itemID), source = ReagentSource(item) }
+	for _, item in ipairs(rows) do
+		reagents[#reagents + 1] = {
+			itemID = item.itemID,
+			need = item.need,
+			have = ns.RouteDemand.Held(item),
+			source = ReagentSource(item),
+		}
 	end
 	return reagents
 end
@@ -383,8 +431,14 @@ local function Build()
 	pickers = {}
 	for skillLine, profession in pairs(ns.RouteProfessions()) do
 		local plan = ns.PlanRoute(profession)
+		-- One expansion of the route serves the steps, the reagents and the source product universe.
+		local rows = ns.RouteReagents(plan)
 		local steps, picks = Steps(plan)
 		pickers[skillLine] = picks
+		local products = {}
+		for _, item in ipairs(rows) do
+			products[item.itemID] = true
+		end
 		local entry = {
 			name = profession.name,
 			skillLineID = skillLine,
@@ -394,7 +448,9 @@ local function Build()
 			title = ns.RankName(profession.max),
 			steps = steps,
 			recipes = Recipes(plan),
-			reagents = Reagents(plan),
+			reagents = Reagents(rows),
+			sourceEvidence = ns.SupplySources.Inspect(products),
+			recipeEvidence = ns.RecipeEvidence.Inspect(skillLine),
 		}
 		entries[#entries + 1] = entry
 		urgency[entry] = { #steps > 0 and 0 or 1, ns.IsTracked(skillLine) and 0 or 1, Urgency(entry) }
@@ -430,8 +486,9 @@ end
 ---@return T
 local function CopyRow(row)
 	local copy = {}
-	for key, value in pairs(row) do
-		copy[key] = value
+	-- `next` skips the iterator function `pairs` calls once per key; this runs for every public read.
+	for key, value in next, row do
+		copy[key] = type(value) == "table" and CopyRow(value) or value
 	end
 	return copy
 end
@@ -446,10 +503,10 @@ local function CopyProfessions(list, steps, recipes)
 	local copy = {}
 	for index, entry in ipairs(list) do
 		local copiedSteps, copiedRecipes, reagents = {}, {}, {}
-		for stepIndex = 1, math.min(#entry.steps, steps) do
+		for stepIndex = 1, min(#entry.steps, steps) do
 			copiedSteps[stepIndex] = CopyRow(entry.steps[stepIndex])
 		end
-		for recipeIndex = 1, math.min(#entry.recipes, recipes) do
+		for recipeIndex = 1, min(#entry.recipes, recipes) do
 			copiedRecipes[recipeIndex] = CopyRow(entry.recipes[recipeIndex])
 		end
 		for reagentIndex, reagent in ipairs(entry.reagents) do
@@ -465,6 +522,8 @@ local function CopyProfessions(list, steps, recipes)
 			steps = copiedSteps,
 			recipes = copiedRecipes,
 			reagents = reagents,
+			sourceEvidence = CopyRow(entry.sourceEvidence),
+			recipeEvidence = ns.RecipeEvidence.Inspect(entry.skillLineID),
 		}
 	end
 	return copy
@@ -479,14 +538,31 @@ local function WholeBetween(value, low, high)
 	return type(value) == "number" and value == value and value >= low and value <= high and value % 1 == 0
 end
 
+---@param value any
+---@return boolean
+local function PositiveInt(value)
+	value = ns.Readable(value)
+	return type(value) == "number" and value == value and value >= 1 and value < math.huge and value % 1 == 0
+end
+
+---@param value any
+---@return boolean
+local function NonNegativeNumber(value)
+	value = ns.Readable(value)
+	return type(value) == "number" and value == value and value >= 0 and value < math.huge
+end
+
 local STATS_METRIC = "recipes_observed_learned"
 
 ---@class SkillUpPublicAPI
 -- `minor` rises with each addition within version 1 (1: Professions, Navigate and OpenRecipes; 2: ShoppingList;
 -- 3: each shopping row's target; 4: RequiredMaterials and SubComponents; 5: Subscribe and the not-ready reason;
 -- 6: IsTracked, SetTracked, ShoppingTrip, Professions limits and Stats);
--- a caller checks a member before using it (docs/api.md).
-local API = { version = 1, minor = 6 }
+-- 17: Open selects SkillUp's tab on the open Professions window;
+-- 18: RecipeSkill adds chanceMultiplier, the factor the Working Overtime estimate applies;
+-- 19: ObservePrices feeds live auction observations and Replan re-plans routes.
+-- A caller checks a member before using it (docs/api.md).
+local API = { version = 1, minor = 19 }
 
 -- The same hub the addon queues its own changes through; api.Subscribe is ForeverCore's (docs/api.md).
 API.Subscribe = hub.Subscribe
@@ -552,13 +628,14 @@ function API.ShoppingList(skillLineID)
 		return {}
 	end
 	local entries = {}
-	local tracked = ns.TrackedNeeds()
-	for _, entry in ipairs(tracked) do
-		if not skillLineID or entry.plan.profession.skillLine == skillLineID then
+	for skillLine, profession in pairs(ns.RouteProfessions()) do
+		if (not skillLineID or skillLine == skillLineID) and ns.IsTracked(skillLine) then
+			local plan = ns.PlanRoute(profession)
 			local result = {
-				profession = entry.plan.profession.name,
-				skillLine = entry.plan.profession.skillLine,
-				target = entry.plan.target,
+				supplySummary = CopyRow(ns.RouteDemand.Summary(plan)),
+				profession = profession.name,
+				skillLine = skillLine,
+				target = plan.target,
 				items = {},
 				total = 0,
 				unpriced = 0,
@@ -567,19 +644,20 @@ function API.ShoppingList(skillLineID)
 			for _, source in ipairs(ns.Model.SHOPPING_SOURCES) do
 				bySource[source] = {}
 			end
-			for _, item in ipairs(entry.items) do
-				local price = ns.Price(item.itemID)
-				local have = ns.Have(item.itemID)
-				local missing = math.max(item.need - have, 0)
+			for _, item in ipairs(ns.RouteReagents(plan)) do
+				local price = item.allocatedPrice or ns.Price(item.itemID)
+				local have = ns.RouteDemand.Held(item)
+				local missing = have and math.max(item.need - have, 0)
 				local row = {
 					itemID = item.itemID,
 					need = item.need,
 					have = have,
 					missing = missing,
+					inventoryScope = "bags-and-bank",
 					source = item.source,
 					price = price and not price.unknown and price.copper or nil,
-					priceAge = price and price.source == "auctionator" and price.days or nil,
-					cost = price and not price.unknown and missing * price.copper or nil,
+					priceAge = price and price.days or nil,
+					cost = price and not price.unknown and missing and missing * price.copper or nil,
 					alt = ns.AltCounts(item.itemID),
 				}
 				bySource[row.source][#bySource[row.source] + 1] = row
@@ -590,7 +668,7 @@ function API.ShoppingList(skillLineID)
 				end)
 				for _, row in ipairs(bySource[source]) do
 					result.items[#result.items + 1] = row
-					if row.missing > 0 then
+					if row.missing and row.missing > 0 then
 						if row.cost then
 							result.total = result.total + row.cost
 						else
@@ -631,15 +709,18 @@ function ns.ShoppingText(skillLineID)
 		L["SkillUp Forever shopping list"],
 		#professions > 0 and table.concat(professions, ", ") or L["No tracked profession"],
 	}
+	for _, list in ipairs(lists) do
+		lines[#lines + 1] = list.profession .. ": " .. ns.SupplySummaryText(list.supplySummary)
+	end
 	local total = 0
 	for _, source in ipairs(ns.Model.SHOPPING_SOURCES) do
 		local bucket = {}
 		for _, list in ipairs(lists) do
 			for _, row in ipairs(list.items) do
-				if row.source == source and row.missing > 0 then
+				if row.source == source and row.missing and row.missing > 0 then
 					local name = C_Item.GetItemNameByID(row.itemID)
 					if not name then
-						C_Item.RequestLoadItemDataByID(row.itemID)
+						ns.RequestItemData(row.itemID)
 						name = string.format(L["item %d"], row.itemID)
 					end
 					local text
@@ -680,11 +761,10 @@ function ns.ShoppingTrip(skillLineID)
 		local profession = ns.RouteProfessions()[list.skillLine]
 		local plan = profession and ns.PlanRoute(profession)
 		for _, row in ipairs(list.items) do
-			if row.missing > 0 then
+			if row.missing and row.missing > 0 then
 				anyMissing = true
 				if row.source == "vendor" then
-					local npcID = ns.NearestVendor(row.itemID, true)
-					if npcID then
+					for _, npcID in ipairs(ns.RouteDemand.Vendors(row, true)) do
 						byVendor[npcID] = true
 						vendorItems[npcID] = vendorItems[npcID] or {}
 						vendorItems[npcID][#vendorItems[npcID] + 1] = row.itemID
@@ -701,7 +781,7 @@ function ns.ShoppingTrip(skillLineID)
 				vendorItems[npcID][#vendorItems[npcID] + 1] = first.scroll
 			end
 		elseif first then
-			local npcID = ns.NearestTrainer(profession, first.cap, true)
+			local npcID = ns.NearestRecipeTrainer(profession, first.recipeID, true)
 			if npcID then
 				trainers[npcID] = true
 			end
@@ -746,6 +826,7 @@ function ns.ShoppingTrip(skillLineID)
 				names[#names + 1] = C_Item.GetItemNameByID(itemID) or string.format(L["item %d"], itemID)
 			end
 			stops[#stops + 1] = {
+				npc = id,
 				map = where.map,
 				x = where.x,
 				y = where.y,
@@ -763,22 +844,32 @@ function ns.ShoppingTrip(skillLineID)
 	for _, id in ipairs(trainerIDs) do
 		local where = ns.NPCLocation(id)
 		if where.map and where.x and where.y then
-			stops[#stops + 1] = { map = where.map, x = where.x, y = where.y, title = where.name, kind = "trainer" }
+			stops[#stops + 1] = {
+				npc = id,
+				map = where.map,
+				x = where.x,
+				y = where.y,
+				title = where.name,
+				kind = "trainer",
+			}
 		end
 	end
 	while #stops > 64 do
 		table.remove(stops)
 	end
-	if api and type(api.NavigateRoute) == "function" and #stops > 0 and api.NavigateRoute("SkillUpForever", stops) then
+	if #stops == 0 then
+		ns.Print(L["No vendor or trainer on the shopping list has a known location."])
+		return false
+	end
+	if api and type(api.NavigateRoute) == "function" and api.NavigateRoute("SkillUpForever", stops) then
 		return true
 	end
-	local first = ids[1]
-	if first then
-		ns.Print(L["Shortest Path Forever cannot plan the full trip; setting a waypoint to the first vendor."])
-		ns.SetWaypoint(first)
+	if api and type(api.NavigateRoute) == "function" then
+		ns.Print(L["Shortest Path Forever cannot plan the full trip; setting a waypoint to the first stop."])
 	else
-		ns.Print(L["Shortest Path Forever is needed to plan this trip."])
+		ns.Print(L["Shortest Path Forever is needed to plan the full trip; setting a waypoint to the first stop."])
 	end
+	ns.SetWaypoint(stops[1].npc)
 	return false
 end
 
@@ -789,12 +880,12 @@ function API.Professions(limits)
 	local steps, recipes = DEFAULT_STEPS, DEFAULT_RECIPES
 	if limits ~= nil then
 		if type(limits) ~= "table" then
-			return nil, "invalid"
+			return APIKit.Invalid()
 		end
 		local stepLimit = limits.steps
 		if stepLimit ~= nil then
 			if not WholeBetween(stepLimit, 1, MAX_LIMIT) then
-				return nil, "invalid"
+				return APIKit.Invalid()
 			end
 			---@cast stepLimit integer
 			steps = stepLimit
@@ -802,7 +893,7 @@ function API.Professions(limits)
 		local recipeLimit = limits.recipes
 		if recipeLimit ~= nil then
 			if not WholeBetween(recipeLimit, 1, MAX_LIMIT) then
-				return nil, "invalid"
+				return APIKit.Invalid()
 			end
 			---@cast recipeLimit integer
 			recipes = recipeLimit
@@ -849,21 +940,245 @@ function API.Navigate(skillLineID, stepIndex)
 	return npcID ~= nil and ns.SetWaypoint(npcID)
 end
 
--- The profession's window, where SkillUp's recipe colours and route tab are.
+-- The client refuses OpenTradeSkill from addon code, including hardware clicks
+-- (live evidence: forever-core#538). Reuse an already-open profession instead;
+-- the player's own profession control is the only supported way to open it.
 ---@param skillLineID integer
 ---@return boolean
 function API.OpenRecipes(skillLineID)
+	if InCombatLockdown() then
+		return false
+	end
 	local profession = ns.db and ns.RouteProfessions()[skillLineID]
 	if not profession then
 		return false
 	end
-	-- Forever's own profession ID opens it; the classic skill line is the fallback, asked only when it is
-	-- another ID: the same one again would just repeat a request the client has refused.
-	local id = profession.professionID
-	if id and C_TradeSkillUI.OpenTradeSkill(id) then
+	if ProfessionsFrame and ProfessionsFrame:IsShown() and ns.OpenSkillLine and ns.OpenSkillLine() == skillLineID then
+		ForeverCore.ProfessionTabs.ShowNative()
 		return true
 	end
-	return id ~= skillLineID and C_TradeSkillUI.OpenTradeSkill(skillLineID) == true
+	ns.Print(string.format(L["Open %s from your spellbook."], profession.name))
+	return false
+end
+
+---@param pageID string?
+---@return boolean
+function API.Open(pageID)
+	if InCombatLockdown() or not ns.db or not ProfessionsFrame or not ProfessionsFrame:IsShown() then
+		return false
+	end
+	return ns.Pages.Select(pageID)
+end
+
+-- Read-only recipe and account-history surfaces. These return fresh tables so callers cannot mutate the planner's
+-- bundled data or saved-variable records through the public API.
+---@param skillLineID integer?
+---@return integer[]?, SkillUpAPIReason?
+function API.Recipes(skillLineID)
+	if not ns.db then
+		return nil, "loading"
+	end
+	local result = {}
+	for recipeID, recipe in pairs(ns.RecipeData or {}) do
+		if not skillLineID or recipe.skillLine == skillLineID then
+			result[#result + 1] = recipeID
+		end
+	end
+	if #result == 0 then
+		return nil, "none"
+	end
+	table.sort(result)
+	return result
+end
+
+---@param recipeID integer
+---@return SkillUpAPIRecipeDetails?, SkillUpAPIReason?
+function API.Recipe(recipeID)
+	if not ns.db then
+		return nil, "loading"
+	end
+	local recipe = ns.RecipeData and ns.RecipeData[recipeID]
+	if not recipe then
+		return nil, "none"
+	end
+	local result = { skillLineID = recipe.skillLine, reagents = {} }
+	if recipe.output then
+		result.output = { itemID = recipe.output.itemID, quantity = recipe.output.quantity }
+	else
+		result.output = false
+	end
+	for _, reagent in ipairs(recipe.reagents or {}) do
+		result.reagents[#result.reagents + 1] = { itemID = reagent.itemID, quantity = reagent.quantity }
+	end
+	return result
+end
+
+---@param recipeID integer
+---@return SkillUpAPIRequirement?, SkillUpAPIReason?
+function API.RecipeRequirement(recipeID)
+	if not ns.db then
+		return nil, "loading"
+	end
+	local recipe = ns.RecipeData and ns.RecipeData[recipeID]
+	if not recipe then
+		return nil, "none"
+	end
+	local training = ns.ListedTraining({ skillLine = recipe.skillLine }, recipeID)
+	if training then
+		return { skill = training[2], source = "trainer", trainerFee = training[1] }
+	end
+	local scroll = ns.RecipeScrolls and ns.RecipeScrolls[recipeID]
+	if scroll then
+		return { skill = scroll[2], source = "item", recipeItem = scroll[1] }
+	end
+	return nil, "none"
+end
+
+-- The four base skill bands the tooltip colours against, the legacy Working Overtime bonus in percentage points, and
+-- the multiplier the estimate now applies. New callers prefer the multiplier; chanceBonus stays for older callers.
+---@param recipeID integer
+---@return SkillUpAPIRecipeSkill?, SkillUpAPIReason?
+function API.RecipeSkill(recipeID)
+	if not ns.db then
+		return nil, "loading"
+	end
+	if not ns.RecipeData or not ns.RecipeData[recipeID] then
+		return nil, "none"
+	end
+	local thresholds = ns.Model.Get(recipeID)
+	if not thresholds then
+		return nil, "none"
+	end
+	return {
+		orange = thresholds[1],
+		yellow = thresholds[2],
+		green = thresholds[3],
+		grey = thresholds[4],
+		chanceBonus = ns.Model.ChanceBonus() * 100,
+		chanceMultiplier = ns.Model.ChanceMultiplier(),
+	}
+end
+
+-- An NPC a recipe's item comes from, as the tooltip names and colours it; nil for one the catalogue cannot name.
+---@param npcID integer
+---@return table?
+local function SourceNPC(npcID)
+	local npc = ns.Catalogue.NPC(npcID)
+	return npc
+		and {
+			npcID = npcID,
+			name = npc.name,
+			zone = ns.NPCLocation(npcID).label,
+			usable = ns.SourceFactionUsable(npc.side),
+		}
+end
+
+---@param recipeID integer
+---@return SkillUpAPIRecipeSources?, SkillUpAPIReason?
+function API.RecipeSources(recipeID)
+	if not ns.db then
+		return nil, "loading"
+	end
+	local recipe = ns.RecipeData[recipeID]
+	if not recipe then
+		return nil, "none"
+	end
+	local C = ns.Catalogue
+	if not C.EnsureProfession(recipe.skillLine) then
+		return nil, "loading"
+	end
+	local source = C.Recipe(recipeID)
+	if not source then
+		return nil, "none"
+	end
+	---@type SkillUpAPIRecipeSources
+	local result = { itemID = source.item, vendors = {}, quests = {}, drops = {}, world = source.world == true }
+	for _, npcID in ipairs(source.vendors) do
+		result.vendors[#result.vendors + 1] = SourceNPC(npcID)
+	end
+	for _, questID in ipairs(source.quests) do
+		local quest = C.Quest(questID)
+		if quest then
+			result.quests[#result.quests + 1] = {
+				questID = questID,
+				title = quest.title,
+				usable = ns.SourceFactionUsable(quest.side),
+			}
+		end
+	end
+	for _, drop in ipairs(source.drops) do
+		local row = SourceNPC(drop[1])
+		if row then
+			row.chance = drop[2]
+			result.drops[#result.drops + 1] = row
+		end
+	end
+	return result
+end
+
+---@return string[]?, SkillUpAPIReason?
+function API.Characters()
+	if not ns.db then
+		return nil, "loading"
+	end
+	local result = {}
+	for key in pairs(ns.db.learned or {}) do
+		result[#result + 1] = key
+	end
+	table.sort(result)
+	return result
+end
+
+---@param characterKey string
+---@param recipeID integer
+---@return boolean?, SkillUpAPIReason?
+function API.Knows(characterKey, recipeID)
+	if not ns.db then
+		return nil, "loading"
+	end
+	if type(characterKey) ~= "string" or type(recipeID) ~= "number" or not ns.RecipeData[recipeID] then
+		return APIKit.Invalid()
+	end
+	return ns.db.learned[characterKey] and ns.db.learned[characterKey][recipeID] == true or false
+end
+
+-- Live auction observations from another addon, treated like a fresh auction price (age 0) for this session.
+---@param callerID string
+---@param prices table<integer, number>
+---@return boolean?, SkillUpAPIReason?
+function API.ObservePrices(callerID, prices)
+	callerID = ns.Readable(callerID)
+	prices = ns.Readable(prices)
+	if type(callerID) ~= "string" or callerID:match("%S") == nil or type(prices) ~= "table" then
+		return APIKit.Invalid()
+	end
+	---@type table<integer, number>
+	local valid = {}
+	for itemID, copper in pairs(prices) do
+		if not PositiveInt(itemID) or not NonNegativeNumber(copper) then
+			return APIKit.Invalid()
+		end
+		valid[itemID] = copper
+	end
+	if not ns.db then
+		return APIKit.NotReady("loading")
+	end
+	ns.ObservePrices(callerID, valid)
+	return true
+end
+
+-- Re-plan now (same effect as the Replan button), for one skillLineID or nil for all tracked professions.
+---@param skillLineID integer?
+---@return boolean?, SkillUpAPIReason?
+function API.Replan(skillLineID)
+	if (issecretvalue and issecretvalue(skillLineID)) or (skillLineID ~= nil and not PositiveInt(skillLineID)) then
+		return APIKit.Invalid()
+	end
+	if not ns.db then
+		return APIKit.NotReady("loading")
+	end
+	ns.ReplanSkillLine(skillLineID)
+	return true
 end
 
 ---@type SkillUpPublicAddon
@@ -872,6 +1187,10 @@ if (ForeverCore.APIKit.minor or 1) >= 2 then
 	ForeverCore.APIKit.Publish("SkillUpForever", API)
 end
 
-ns.WhenEvent("ITEM_DATA_LOAD_RESULT", function()
-	return namesPending and "names" or nil
+ns.WhenEvent("ITEM_DATA_LOAD_RESULT", function(itemID, success)
+	if success and waitingNames[itemID] and C_Item.GetItemNameByID(itemID) then
+		return "names"
+	end
 end)
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

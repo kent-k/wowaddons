@@ -22,6 +22,7 @@ ns.defaults = {
     showBooks = false,
     showBookIcon = false,
     showSpawnClusters = true,
+    showQuestChain = true,
     highlightNewQuests = false,
     showSeasonal = false,
     showWarEffort = false,
@@ -40,38 +41,11 @@ ns.defaults = {
     autoTurnIn = false,
     warnSkippedBreadcrumb = true,
     hideQuestTrackerInCombat = false,
-    enhanceQuestTracker = false,
-    trackerSort = "blizzard",
-    trackerFilter = "all",
-    trackerBottomInset = 15,
-    selectNearestQuest = false,
     showNPCTooltips = true,
     showNameplateIcons = true,
     translateQuestieLinks = true,
     sparkleQuestItems = false,
     debug = false,
-}
-
-ns.TRACKER_SORT_VALUES = { blizzard = true, distance = true, level = true, title = true }
-ns.TRACKER_FILTER_VALUES = { all = true, tracked = true, current = true, instance = true, completed = true }
-ns.TrackerSortOrder = { "blizzard", "distance", "level", "title" }
-ns.TrackerFilterOrder = { "all", "tracked", "current", "instance", "completed" }
-ns.TrackerSortLabels = {
-    blizzard = L["Blizzard order"],
-    distance = L["Distance"],
-    level = L["Level"],
-    title = L["Title"],
-}
-ns.TrackerFilterLabels = {
-    all = L["All quests"],
-    tracked = L["Tracked only"],
-    current = L["Current zone only"],
-    instance = L["Instance quests"],
-    completed = L["Completed quests only"],
-}
-local trackerStringOptions = {
-    trackerSort = ns.TRACKER_SORT_VALUES,
-    trackerFilter = ns.TRACKER_FILTER_VALUES,
 }
 
 local optionChecks = {}
@@ -89,6 +63,7 @@ local pinCategoryOptions = {
     showRepeatable = true,
     showBooks = true,
     showBookIcon = true,
+    showQuestChain = true,
 }
 local MIRROR_CVAR = "ForeverQuestPinsSettings"
 local TRIVIAL_GAP_MIN, TRIVIAL_GAP_MAX = 3, 15
@@ -126,9 +101,6 @@ local function NormalizeNumber(key, value)
     end
     if key == "autoAcceptMinLevelOffset" or key == "autoAcceptLevelOffset" then
         return math.max(AUTO_ACCEPT_OFFSET_MIN, math.min(AUTO_ACCEPT_OFFSET_MAX, math.floor(value + 0.5)))
-    end
-    if key == "trackerBottomInset" then
-        return math.max(0, math.min(60, math.floor(value + 0.5)))
     end
     return math.max(-5, math.min(5, math.floor(value + 0.5)))
 end
@@ -213,23 +185,9 @@ local function DecodeMirror()
         mirror.limitHighLevelQuests = legacyHighLevelLimit == "1"
     end
     mirror.waypointProvider = text:match("waypointProvider=(%a+)")
-    local trackerSort = text:match("trackerSort=(%a+)")
-    if trackerSort and ns.TRACKER_SORT_VALUES[trackerSort] then
-        mirror.trackerSort = trackerSort
-    end
-    local trackerFilter = text:match("trackerFilter=(%a+)")
-    if trackerFilter and ns.TRACKER_FILTER_VALUES[trackerFilter] then
-        mirror.trackerFilter = trackerFilter
-    end
-    local trackerBottomInset = tonumber(text:match("trackerBottomInset=(%d+)"))
-    if trackerBottomInset and trackerBottomInset >= 0 and trackerBottomInset <= 60 then
-        mirror.trackerBottomInset = trackerBottomInset
-    end
     mirror._revision = tonumber(text:match("revision=(%d+)")) or 0
     mirror._setupComplete = text:match("setupComplete=1") ~= nil
     mirror._newsVersion = text:match("newsVersion=([%d%.]+)")
-    mirror._trackerBetaSeenV2 = text:match("trackerBetaSeen=1") ~= nil
-    mirror._trackerCollapseResetV2 = text:match("trackerCollapseReset=1") ~= nil
     for key, raw in text:gmatch("([%w_]+)=([01])") do
         if type(ns.defaults[key]) == "boolean" then
             mirror[key] = raw == "1"
@@ -266,8 +224,6 @@ local function CopySettings(src, dest, revision)
         if src[key] ~= nil then
             if type(ns.defaults[key]) == "number" then
                 dest[key] = NormalizeNumber(key, src[key])
-            elseif trackerStringOptions[key] then
-                dest[key] = trackerStringOptions[key][src[key]] and src[key] or ns.defaults[key]
             elseif key == "waypointProvider" then
                 dest[key] = src[key] == "tomtom" and "tomtom" or "blizzard"
             else
@@ -321,8 +277,6 @@ local function SaveMirror(db)
     local parts = { "revision=" .. tostring(Revision(db)), "waypointProvider=" .. db.waypointProvider }
     if db._setupComplete then parts[#parts + 1] = "setupComplete=1" end
     if db._newsVersion then parts[#parts + 1] = "newsVersion=" .. db._newsVersion end
-    if db._trackerBetaSeenV2 then parts[#parts + 1] = "trackerBetaSeen=1" end
-    if db._trackerCollapseResetV2 then parts[#parts + 1] = "trackerCollapseReset=1" end
     parts[#parts + 1] = "autoAcceptLevelOffset=" .. tostring(db.autoAcceptLevelOffset or 1)
     parts[#parts + 1] = "autoAcceptMinLevelOffset="
         .. tostring(db.autoAcceptMinLevelOffset or ns.defaults.autoAcceptMinLevelOffset)
@@ -334,9 +288,6 @@ local function SaveMirror(db)
     parts[#parts + 1] = "questFinderY=" .. tostring(db.questFinderY or 0)
     parts[#parts + 1] = "trivialLevelGap=" .. tostring(db.trivialLevelGap or ns.defaults.trivialLevelGap)
     parts[#parts + 1] = "highLevelGap=" .. tostring(db.highLevelGap or ns.defaults.highLevelGap)
-    parts[#parts + 1] = "trackerSort=" .. tostring(db.trackerSort or ns.defaults.trackerSort)
-    parts[#parts + 1] = "trackerFilter=" .. tostring(db.trackerFilter or ns.defaults.trackerFilter)
-    parts[#parts + 1] = "trackerBottomInset=" .. tostring(db.trackerBottomInset or ns.defaults.trackerBottomInset)
     for i = 1, #keys do
         local key = keys[i]
         parts[#parts + 1] = key .. "=" .. (db[key] and "1" or "0")
@@ -408,43 +359,6 @@ function ns.InitSettings()
     CopySettings(account, legacyAccount, revision)
     CopySettings(account, legacyCharacter, revision)
 
-    -- The first tracker beta was removed in 1.1.7. Reset any stale opt-in once
-    -- for every install, then respect a later player choice. This uses a new
-    -- marker so the retired _trackerBetaSeen value cannot skip the reset.
-    local trackerBetaSeen = false
-    for i = 1, #stores do
-        if stores[i]._trackerBetaSeenV2 then
-            trackerBetaSeen = true
-            break
-        end
-    end
-    if not trackerBetaSeen then
-        account.enhanceQuestTracker = false
-        CopySettings(account, character, revision)
-        CopySettings(account, legacyAccount, revision)
-        CopySettings(account, legacyCharacter, revision)
-    end
-    for i = 1, 4 do
-        stores[i]._trackerBetaSeenV2 = true
-    end
-
-    -- The retired beta also stored per-character collapsed zones. Clear that
-    -- orphaned state once so the rebuilt tracker starts expanded; later
-    -- collapses are preserved on this and future sessions.
-    local collapseResetSeen = false
-    for i = 1, #stores do
-        if stores[i]._trackerCollapseResetV2 then
-            collapseResetSeen = true
-            break
-        end
-    end
-    if not collapseResetSeen then
-        account.trackerCollapsedZones = nil
-    end
-    for i = 1, 4 do
-        stores[i]._trackerCollapseResetV2 = true
-    end
-
     for i = 1, 4 do
         stores[i]._setupComplete = setupComplete or nil
         stores[i]._newsVersion = newsVersion and newsVersion.value or nil
@@ -487,7 +401,6 @@ function ns.WipeSettings()
     for key, value in pairs(ns.defaults) do
         db[key] = value
     end
-    db.trackerCollapsedZones = nil
     db._revision = Revision(db) + 1
     SyncSettings()
     if ns.ApplySparkleSetting then
@@ -499,9 +412,6 @@ function ns.WipeSettings()
     end
     if ns.SyncSettingsCheckboxes then
         ns.SyncSettingsCheckboxes()
-    end
-    if ns.NotifyTrackerOptionsChanged then
-        ns.NotifyTrackerOptionsChanged()
     end
 end
 
@@ -718,11 +628,7 @@ function ns.SetOption(key, value)
         if ns.SyncSettingsCheckboxes then ns.SyncSettingsCheckboxes() end
         return
     end
-    if trackerStringOptions[key] then
-        if not trackerStringOptions[key][value] then
-            return
-        end
-    elseif key == "waypointProvider" then
+    if key == "waypointProvider" then
         if value ~= "blizzard" and value ~= "tomtom" then return end
         if value ~= ns.GetOption(key) and ns.ClearWaypoint then ns.ClearWaypoint() end
     elseif type(ns.defaults[key]) == "number" then
@@ -757,16 +663,7 @@ function ns.SetOption(key, value)
             ns.DisableSparkleSetting()
         end
     end
-    local trackerOption = key == "enhanceQuestTracker"
-        or key == "trackerSort"
-        or key == "trackerFilter"
-        or key == "trackerBottomInset"
-        or key == "selectNearestQuest"
-    if trackerOption then
-        if ns.NotifyTrackerOptionsChanged then
-            ns.NotifyTrackerOptionsChanged(key)
-        end
-    elseif ns.RequestRefresh then
+    if ns.RequestRefresh then
         ns.RequestRefresh("settings")
     end
 end
@@ -789,6 +686,7 @@ local WORLD_MAP_FILTERS = {
     { "showWarEffortAlways", L["Always show AQ war effort pins"] },
     { "showRepeatable", L["Repeatable quest"] },
     { "showBooks", L["Collectible book quest"] },
+    { "showQuestChain", L["Quest chain in pin tooltips"] },
     { "enablePinTracking", L["Click pins to track quest starts"] },
 }
 
@@ -803,7 +701,7 @@ function ns.TryRegisterWorldMapDropdown()
         return false
     end
 
-    local ok = pcall(Menu.ModifyMenu, "MENU_WORLD_MAP_TRACKING", function(_, rootDescription)
+    local function BuildWorldMapFilters(_, rootDescription)
         rootDescription:CreateDivider()
         rootDescription:CreateTitle("Forever Quest Pins")
         for _, filter in ipairs(WORLD_MAP_FILTERS) do
@@ -818,7 +716,10 @@ function ns.TryRegisterWorldMapDropdown()
             end
             rootDescription:Insert(button)
         end
-    end)
+    end
+    local callback = ns.SecureDelegate and ns.SecureDelegate(BuildWorldMapFilters)
+        or BuildWorldMapFilters
+    local ok = pcall(Menu.ModifyMenu, "MENU_WORLD_MAP_TRACKING", callback)
     if not ok then
         return false
     end
@@ -868,7 +769,6 @@ function ns.SlashCommand(msg)
         print(L["  /fqp finderdebug Print Quest Finder counts and active filters"])
         print(L["  /fqp options Open addon settings"])
         print(L["  /fqp track <id> Track a quest start, objective, or turn-in"])
-        print(L["  /fqp nearest  Select the nearest tracked quest"])
         print(L["  /fqp clear    Clear the addon waypoint"])
         print(L["  /fqp on       Enable quest-start pins"])
         print(L["  /fqp off      Disable quest-start pins"])
@@ -902,6 +802,8 @@ function ns.SlashCommand(msg)
         print(L["  /fqp wipe     Reset options (only needed after an older broken build)"])
         print(L["  /fqp apis     Print which Forever map/quest APIs are present"])
         print(L["  /fqp taint    List Blizzard fields tainted by an addon (debug)"])
+        print("  /fqp taint capture on  Record taint actions until reload (debug)")
+        print("  /fqp taint capture hooks  Add write stacks, which can taint until reload (debug)")
         print(L["  /fqp why <id> Show why a quest is pinned or hidden"])
         print(L["  /fqp available List quests that should pin on this map"])
         return
@@ -914,25 +816,6 @@ function ns.SlashCommand(msg)
     end
     if msg == "clear" and ns.ClearWaypoint then
         ns.ClearWaypoint()
-        return
-    end
-    if msg == "nearest" then
-        if InputUtil and type(InputUtil.IsGamepadUIEnabled) == "function"
-            and InputUtil.IsGamepadUIEnabled() then
-            Print(L["The quest tracker is unavailable in gamepad UI."])
-            return
-        end
-        if ns.AddOnActionsRestricted and ns.AddOnActionsRestricted() then
-            Print(L["Select nearest quest is unavailable in combat."])
-            return
-        end
-        if ns.SelectNearestQuest then
-            if ns.SelectNearestQuest() then
-                Print(L["Selected the nearest quest."])
-            else
-                Print(L["No tracked quest with a location was found."])
-            end
-        end
         return
     end
     if msg == "on" then
@@ -1073,12 +956,6 @@ function ns.SlashCommand(msg)
         ns.PrintSettingsDebug()
         return
     end
-    if msg == "trackerdebug" then
-        if ns.PrintTrackerDebug then
-            ns.PrintTrackerDebug()
-        end
-        return
-    end
     if msg == "wipe" then
         ns.WipeSettings()
         Print(L["In-memory options reset to defaults."])
@@ -1092,6 +969,25 @@ function ns.SlashCommand(msg)
     end
     if msg == "apis" then
         ns.PrintAPIProbe()
+        return
+    end
+    local taintCapture = msg:match("^taint%s+capture%s+(%a+)$")
+    if taintCapture then
+        if not ns.TaintWatch then
+            return
+        end
+        if taintCapture == "on" then
+            if ns.TaintWatch:Enable(false) then
+                Print("Taint capture enabled until reload. Write hooks are off, so recording cannot add map or unit taint.")
+            end
+        elseif taintCapture == "hooks" then
+            if ns.TaintWatch:Enable(true) then
+                Print("Taint capture with write hooks enabled until reload. Hooks can add taint until the next reload.")
+            end
+        else
+            ns.TaintWatch:Disable()
+            Print("Taint capture disabled. Installed write hooks remain until reload.")
+        end
         return
     end
     if msg == "taint" then
@@ -1209,6 +1105,7 @@ function ns.PrintSettingsDebug()
         "showBooks",
         "showBookIcon",
         "showSpawnClusters",
+        "showQuestChain",
         "highlightNewQuests",
         "showSeasonal",
         "showPvP",
@@ -1224,11 +1121,6 @@ function ns.PrintSettingsDebug()
         "warnSkippedBreadcrumb",
         "autoTurnIn",
         "hideQuestTrackerInCombat",
-        "enhanceQuestTracker",
-        "trackerSort",
-        "trackerFilter",
-        "trackerBottomInset",
-        "selectNearestQuest",
         "showNPCTooltips",
         "showNameplateIcons",
         "sparkleQuestItems",
@@ -1526,6 +1418,8 @@ local TAINT_SCAN_GLOBALS = {
     "QuestScrollFrame",
     "QuestLogFrame",
     "UIParent",
+    "TargetFrame",
+    "TargetFrameSpellBar",
     "MapCanvasPinMixin",
     "MapCanvasDataProviderMixin",
     "POIButtonHighlightManager",
@@ -1594,23 +1488,29 @@ function ns.RunTaintScan()
         end
         scan(_G[name], name, 3)
     end
-    -- Blizzard's map pins are pooled by template; the blob and quest pins carry
-    -- the values the map refresh reads before its protected calls.
-    if WorldMapFrame and WorldMapFrame.pinPools then
-        for template in pairs(WorldMapFrame.pinPools) do
-            local ok = pcall(function()
-                if WorldMapFrame.EnumeratePinsByTemplate then
-                    for pin in WorldMapFrame:EnumeratePinsByTemplate(template) do
-                        scan(pin, "pin[" .. tostring(template) .. "]", 2)
-                    end
-                end
-            end)
-            if not ok then
-                break
+    -- The exact fields Blizzard's map refresh and tracker layout read before
+    -- their protected calls. These are checked even when the generic walk did
+    -- not reach them.
+    if ns.TaintWatch and type(ns.TaintWatch.GetWatchedValues) == "function" then
+        local values = ns.TaintWatch:GetWatchedValues()
+        for i = 1, #values do
+            local value = values[i]
+            local ok, tbl = pcall(value.get)
+            local by = ok and TaintedBy(tbl, value.key) or nil
+            if by then
+                found[#found + 1] = value.label .. " <- " .. by
             end
         end
     end
     local inCombat = InCombatLockdown and InCombatLockdown() and true or false
+    local unique, seenFound = {}, {}
+    for i = 1, #found do
+        if not seenFound[found[i]] then
+            seenFound[found[i]] = true
+            unique[#unique + 1] = found[i]
+        end
+    end
+    found = unique
     Print(("Taint scan: %d tainted field(s), map %s, combat %s"):format(
         #found,
         tostring(ns.GetViewedMapID and ns.GetViewedMapID() or "?"),
@@ -1622,8 +1522,19 @@ function ns.RunTaintScan()
     if #found > limit then
         print(("  ... %d more (all saved in ForeverQuestPinsDB._taintScan)"):format(#found - limit))
     end
+    local report = ""
+    if ns.TaintWatch then
+        report = ns.TaintWatch:GetReport()
+        if report ~= "" then
+            print(report)
+        end
+        if not ns.TaintWatch:IsEnabled() then
+            print("  Taint capture is off. Run /fqp taint capture on before reproducing to record the writer's stack and timeline.")
+        end
+    end
     if ns.db then
         ns.db._taintScan = table.concat(found, "\n")
+        ns.db._taintCapture = report
     end
 end
 
@@ -1730,47 +1641,6 @@ local function NewSettingsPanel(build)
         ns.SyncSettingsCheckboxes()
     end)
     return panel
-end
-
-local function CreateTrackerDropdown(parent, optionKey, label, order, labels)
-    local caption = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    caption:SetText(label)
-    local dropdown = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
-    dropdown:SetSize(240, 24)
-    dropdown.trackerOptionKey = optionKey
-    dropdown:SetDefaultText(labels[ns.GetOption(optionKey)] or "")
-    dropdown:SetupMenu(function(_, root)
-        for i = 1, #order do
-            local value = order[i]
-            root:CreateRadio(labels[value],
-                function() return ns.GetOption(optionKey) == value end,
-                function() ns.SetOption(optionKey, value) end,
-                value)
-        end
-    end)
-    dropdown.ApplySaved = function(control)
-        control:SetDefaultText(labels[ns.GetOption(optionKey)] or "")
-        control:GenerateMenu()
-    end
-    optionChecks[#optionChecks + 1] = dropdown
-    return caption, dropdown
-end
-
-local function DimWithoutTracker(control, captions)
-    local applySaved = control.ApplySaved
-    control.ApplySaved = function(self)
-        applySaved(self)
-        local gamepad = InputUtil
-            and type(InputUtil.IsGamepadUIEnabled) == "function"
-            and InputUtil.IsGamepadUIEnabled()
-        local enabled = ns.GetOption("enhanceQuestTracker") and not gamepad and true or false
-        self:SetEnabled(enabled)
-        self:SetAlpha(enabled and 1 or 0.5)
-        for i = 1, #captions do
-            captions[i]:SetAlpha(enabled and 1 or 0.5)
-        end
-    end
-    control:ApplySaved()
 end
 
 local function DimInGamepad(control)
@@ -2010,13 +1880,21 @@ local function BuildMapPinsSettings(panel)
     )
     spawnClusters:SetPoint("TOPLEFT", bookIcon, "BOTTOMLEFT", 0, 0)
 
+    local questChain = CreateOptionCheckbox(
+        self,
+        "showQuestChain",
+        L["Quest chain in pin tooltips"],
+        L["Hold Shift while hovering a quest pin to see its prerequisites and the quests that follow it."]
+    )
+    questChain:SetPoint("TOPLEFT", spawnClusters, "BOTTOMLEFT", 0, 0)
+
     local highlightNew = CreateOptionCheckbox(
         self,
         "highlightNewQuests",
         L["Show tint for quests new in WoW Forever"],
         L["Yellow start markers for quests that were not in original Classic get the Forever yellow-to-blue gradient."]
     )
-    highlightNew:SetPoint("TOPLEFT", spawnClusters, "BOTTOMLEFT", 0, 0)
+    highlightNew:SetPoint("TOPLEFT", questChain, "BOTTOMLEFT", 0, 0)
 
     local trivial = CreateOptionCheckbox(
         self,
@@ -2240,82 +2118,6 @@ local function BuildNavigationSettings(self)
     worldTracking:SetPoint("TOPLEFT", tracking, "BOTTOMLEFT", 0, 0)
 end
 
-local function BuildTrackerSettings(self)
-    local heading = self:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    heading:SetPoint("TOPLEFT", 16, -16)
-    heading:SetText(L["Quest tracker"] .. " (BETA)")
-    local help = self:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    help:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -8)
-    help:SetWidth(520)
-    help:SetJustifyH("LEFT")
-    help:SetText(L["Group tracked quests by zone and add sort and filter options to Blizzard's tracker."])
-
-    local gamepadNote = self:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    gamepadNote:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 0, -6)
-    gamepadNote:SetWidth(520)
-    gamepadNote:SetJustifyH("LEFT")
-    gamepadNote:SetText(L["The quest tracker is unavailable in gamepad UI."])
-
-    local enhance = CreateOptionCheckbox(
-        self,
-        "enhanceQuestTracker",
-        L["Enhance quest tracker"] .. " (BETA)",
-        L["Group tracked quests by zone and add sort and filter options to Blizzard's tracker."]
-    )
-    enhance:SetPoint("TOPLEFT", gamepadNote, "BOTTOMLEFT", -4, -10)
-    DimInGamepad(enhance)
-
-    local sortCaption, sortDropdown = CreateTrackerDropdown(
-        self, "trackerSort", L["Sort quests"], ns.TrackerSortOrder, ns.TrackerSortLabels)
-    sortCaption:SetPoint("TOPLEFT", enhance, "BOTTOMLEFT", 4, -6)
-    sortDropdown:SetPoint("TOPLEFT", sortCaption, "BOTTOMLEFT", 0, -4)
-    local filterCaption, filterDropdown = CreateTrackerDropdown(
-        self, "trackerFilter", L["Show quests"], ns.TrackerFilterOrder, ns.TrackerFilterLabels)
-    filterCaption:SetPoint("TOPLEFT", sortDropdown, "BOTTOMLEFT", 0, -10)
-    filterDropdown:SetPoint("TOPLEFT", filterCaption, "BOTTOMLEFT", 0, -4)
-    DimWithoutTracker(sortDropdown, { sortCaption })
-    DimWithoutTracker(filterDropdown, { filterCaption })
-
-    local insetSlider = CreateFrame("Slider", nil, self, "OptionsSliderTemplate")
-    insetSlider:SetPoint("TOPLEFT", filterDropdown, "BOTTOMLEFT", 8, -24)
-    insetSlider:SetSize(240, 16)
-    insetSlider:SetMinMaxValues(0, 60)
-    insetSlider:SetValueStep(1)
-    if insetSlider.Low then insetSlider.Low:SetText("0") end
-    if insetSlider.High then insetSlider.High:SetText("60") end
-    local insetLabel = self:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    insetLabel:SetPoint("BOTTOM", insetSlider, "TOP", 0, 4)
-    insetSlider.ApplySaved = function(control)
-        control.syncing = true
-        local value = ns.GetOption("trackerBottomInset")
-        control:SetValue(value)
-        insetLabel:SetText((L["Bottom spacing: %dpx"]):format(value))
-        control.syncing = false
-    end
-    insetSlider:SetScript("OnValueChanged", function(control, value)
-        if control.syncing then
-            return
-        end
-        local normalized = math.max(0, math.min(60, math.floor(value + 0.5)))
-        if normalized == ns.GetOption("trackerBottomInset") then
-            return
-        end
-        ns.SetOption("trackerBottomInset", normalized)
-        control:ApplySaved()
-    end)
-    optionChecks[#optionChecks + 1] = insetSlider
-    DimWithoutTracker(insetSlider, { insetLabel })
-
-    local nearest = CreateOptionCheckbox(
-        self,
-        "selectNearestQuest",
-        L["Select nearest quest"],
-        L["Super-track the closest tracked quest and update it as you move."]
-    )
-    nearest:SetPoint("TOPLEFT", insetSlider, "BOTTOMLEFT", -8, -18)
-    DimInGamepad(nearest)
-end
-
 local function BuildInterfaceSettings(self)
     local heading = self:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", 16, -16)
@@ -2379,7 +2181,6 @@ function ns.TryRegisterSettings()
         { L["Map pins"], BuildMapPinsSettings },
         { L["Quest automation"], BuildAutomationSettings },
         { L["Navigation"], BuildNavigationSettings },
-        { L["Quest tracker"], BuildTrackerSettings },
         { L["Interface"], BuildInterfaceSettings },
     }
     for i = 1, #sections do

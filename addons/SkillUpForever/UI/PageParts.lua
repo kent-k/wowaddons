@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -79,10 +79,11 @@ end
 -- the route page reads them.
 ---@param item SkillUpGearItem|SkillUpBuffItem
 ---@param professions table<integer, SkillUpProfession>
+---@param byTravel boolean?
 ---@return integer?
-function Parts.RecipeNPC(item, professions)
+function Parts.RecipeNPC(item, professions, byTravel)
 	local profession = professions[item.skillLine]
-	return profession and ns.RecipeNPC(profession, item.recipeID) or nil
+	return profession and ns.RecipeNPC(profession, item.recipeID, byTravel) or nil
 end
 
 -- The game's item tooltip for the pick, under it what the addon knows of its recipe and what a click
@@ -103,15 +104,15 @@ function Parts.ItemTooltip(item, professions)
 			GameTooltip_AddInstructionLine(tooltip, L["Click to open the recipe."])
 		elseif item.state == "trainable" and profession then
 			if ns.TrainingFor(profession, item.recipeID) then
-				ns.AddNearest(tooltip, L["Nearest trainer"], Parts.RecipeNPC(item, professions))
+				ns.AddRecipeTrainer(tooltip, profession, item.recipeID)
 			else
 				local source = ns.Catalogue.Recipe(item.recipeID)
 				if source then
 					ns.AddSourceLines(tooltip, source)
 				end
-				local npcID = Parts.RecipeNPC(item, professions)
+				local npcID = Parts.RecipeNPC(item, professions, true)
 				if npcID then
-					ns.AddNearest(tooltip, L["Source"], npcID, true)
+					ns.AddNearest(tooltip, L["Source"], npcID)
 				end
 			end
 		end
@@ -129,15 +130,22 @@ end
 function Parts.Action(item, professions)
 	if item.state == "known" then
 		return L["Open recipe"], true, function()
-			C_TradeSkillUI.OpenRecipe(item.recipeID)
+			ns.ShowRecipe(item.recipeID, true)
 		end
 	end
 	if item.state == "trainable" then
+		-- Drawn on every render, so picked by straight line; the click ranks by travel time.
 		local npcID = Parts.RecipeNPC(item, professions)
-		if npcID then
-			return L["Set waypoint"], true, function()
-				ns.SetWaypoint(npcID)
-			end
+		local profession = professions[item.skillLine]
+		if npcID or profession and ns.TravelCanPickTrainer(profession, item.recipeID) then
+			return L["Set waypoint"],
+				true,
+				function()
+					local picked = Parts.RecipeNPC(item, professions, true) or npcID
+					if picked then
+						ns.SetWaypoint(picked)
+					end
+				end
 		end
 		return L["Set waypoint"], false, nil, L["The place this recipe is taught isn't known yet."]
 	end
@@ -176,6 +184,8 @@ function Parts.ItemName(item)
 		return name
 	end
 	-- ITEM_DATA_LOAD_RESULT redraws once the name arrives.
-	C_Item.RequestLoadItemDataByID(item.itemID)
+	ns.RequestItemData(item.itemID)
 	return string.format(L["item %d"], item.itemID)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

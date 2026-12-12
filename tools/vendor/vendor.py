@@ -69,7 +69,7 @@ VENDORS = [
         ],
     },
     {
-        "name": "ForeverQuestPins", "repo": "TylerAkins/forever-quest-pins", "tag": "v1.3.0", "license": "GPL-3.0", "since": "0.9.18",
+        "name": "ForeverQuestPins", "repo": "TylerAkins/forever-quest-pins", "tag": "v1.5.1", "license": "GPL-3.0", "since": "0.9.18",
         "title": "받을 수 있는 퀘스트 |cffaaaaaa(ForeverQuestPins)|r",
         "notes": "지도에 아직 안 받은 퀘스트 시작 위치(!), NPC 툴팁·이름표에 받을 퀘스트·보고할 퀘스트, 퀘스트 찾기 창. 남이 만든 애드온(TylerAkins, GPLv3). QuestieDB 필요(함께 깔림)",
         "usage": [
@@ -109,7 +109,9 @@ VENDORS = [
         ],
     },
     {
-        "name": "SkillUpForever", "repo": "cjber/skillup-forever", "tag": "v1.9.5", "license": "GPL-3.0", "since": "0.9.26",
+        # 소스 저장소엔 ForeverCore(같은 작가의 공용 라이브러리)가 없다: 배포 zip 은 Libs/ForeverCore 에 넣어 둔다 → 배포 zip 을 통째로
+        "name": "SkillUpForever", "zip": "https://github.com/cjber/skillup-forever/releases/download/v1.22.3/SkillUpForever-v1.22.3-forever.zip",
+        "repo": "cjber/skillup-forever", "tag": "v1.22.3", "license": "GPL-3.0", "since": "0.9.26", "raw": True,
         "title": "전문기술 숙련도 올리기 |cffaaaaaa(SkillUp Forever)|r",
         "notes": "전문기술 창 제조법마다 숙련도 오를 확률·색 구간·비용, 목표 숙련도까지 경로·장보기 목록. 한국어 지원. 남이 만든 애드온(cjber, GPLv3). 게임에서 /skillup",
         "usage": [
@@ -119,11 +121,10 @@ VENDORS = [
             "가격은 경매장 검색을 하거나 Auctionator 가 있어야 나옵니다. 약초·광석 툴팁의 필요 숙련도는 한국어 게임에서 안 나올 수 있음",
             "/skillup — 설정. 남이 만든 애드온입니다 (cjber, GPLv3). 한국어 지원",
         ],
-        "keep": ["SkillUpForever.toc", "Core", "Data", "Integrations", "Locales", "UI", "media", "LICENSE"],
     },
     {
-        "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.7/QuestieDB-1.1.7-Forever.zip",
-        "tag": "v1.1.7", "license": "GPL-3.0", "raw": True,     # 릴리스 압축 파일은 이미 배포본: 통째로
+        "name": "QuestieDB", "zip": "https://github.com/Questie/QuestieDB/releases/download/v1.1.13/QuestieDB-1.1.13-Forever.zip",
+        "tag": "v1.1.13", "license": "GPL-3.0", "raw": True,     # 릴리스 압축 파일은 이미 배포본: 통째로
         "title": "퀘스트 데이터 |cffaaaaaa(QuestieDB)|r",
         "notes": "파티 퀘스트 진행(Fellowstep)·받을 수 있는 퀘스트(ForeverQuestPins)가 쓰는 포에버 퀘스트·NPC 데이터. 화면은 없음. Questie 팀(GPLv3)의 것을 그대로 넣음",
         "usage": [
@@ -200,6 +201,14 @@ def vendor(v):
         if os.path.isdir(out):
             shutil.rmtree(out)
         copy_addon(src, out, v)
+    # 배포 zip 을 통째로 넣을 때도 AI 작업 지시 파일은 뺀다 (이 저장소에서 작업하는 도구가 남의 지시를 읽지 않게)
+    for dirpath, dirs, files in os.walk(out, topdown=True):
+        for d in [d for d in dirs if d in (".claude", ".agents")]:
+            shutil.rmtree(os.path.join(dirpath, d))
+            dirs.remove(d)
+        for fn in files:
+            if fn in ("CLAUDE.md", "AGENTS.md"):
+                os.remove(os.path.join(dirpath, fn))
     # 폴더 이름 = toc 이름 (애드온 도우미 빌드 규칙). 포에버용 toc(_Forever)만 있으면 복사해 둔다
     main = os.path.join(out, name + ".toc")
     flavor = os.path.join(out, name + "_Forever.toc")

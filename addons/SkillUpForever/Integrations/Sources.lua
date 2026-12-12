@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -21,7 +21,7 @@ end
 
 ---@param faction string?
 ---@return boolean
-local function OurFaction(faction)
+function ns.SourceFactionUsable(faction)
 	return faction == "" or (faction ~= nil and faction == ns.PlayerSide())
 end
 
@@ -30,7 +30,7 @@ end
 ---@return boolean
 local function Usable(npcID)
 	local npc = C.NPC(npcID)
-	return npc ~= nil and OurFaction(npc.side)
+	return npc ~= nil and ns.SourceFactionUsable(npc.side)
 end
 
 ---@param source SkillUpScrollSource
@@ -38,7 +38,7 @@ end
 local function QuestFor(source)
 	for _, questID in ipairs(source.quests) do
 		local quest = C.Quest(questID)
-		if quest and OurFaction(quest.side) then
+		if quest and ns.SourceFactionUsable(quest.side) then
 			return questID
 		end
 	end
@@ -113,6 +113,21 @@ local function PlayerMapPosition()
 	return { map = map, x = x, y = y }
 end
 
+-- What a travel estimate needs: Shortest Path Forever's API and where it starts. Nil in combat, without the addon
+-- or without a player position, as in an instance.
+---@return SkillUpShortestPathAPI?
+---@return {map: integer, x: number, y: number}?
+local function TravelOrigin()
+	local api = ShortestPath()
+	if not api or type(api.Estimate) ~= "function" or InCombatLockdown() then
+		return nil
+	end
+	local from = PlayerMapPosition()
+	if from then
+		return api, from
+	end
+end
+
 -- The vendor whose window is open sells these items: the catalogue is told who it is and where the player
 -- stands, which is where the vendor is. True when that was news to it.
 ---@param itemIDs integer[]
@@ -169,8 +184,10 @@ function ns.NearestNPC(npcIDs, byTravel)
 	local candidates = Ranked(npcIDs)
 	local first = candidates[1]
 	local best = first and (first.distance < math.huge or #candidates == 1) and first or nil
-	local api = byTravel and first and not InCombatLockdown() and ShortestPath()
-	local from = api and type(api.Estimate) == "function" and PlayerMapPosition()
+	local api, from
+	if byTravel and first then
+		api, from = TravelOrigin()
+	end
 	if api and from then
 		local bestSeconds
 		for i = 1, math.min(#candidates, MAX_ESTIMATES) do
@@ -264,6 +281,9 @@ local KIND_TEXT = { L["vendor"], L["quest"], L["drop"], L["world drop"] }
 ---@return integer?
 ---@return integer?
 local function Kind(source)
+	if source.bundled then
+		return VENDOR
+	end
 	-- Its tooltip lists a scroll's vendors: far ones still make it a vendor's scroll.
 	local vendor = ns.NearestNPC(source.vendors)
 	for _, npcID in ipairs(source.vendors) do
@@ -280,33 +300,35 @@ local function Kind(source)
 	end
 end
 
--- Where a suggestion's click goes: the nearest vendor by travel when one sells the
--- scroll (the one it names when none can be ranked), else the likeliest drop.
+-- Where a suggestion leads: the nearest vendor when one sells the scroll (the one it
+-- names when none can be ranked), else the likeliest drop.
 ---@param suggestion SkillUpSuggestionNPC A suggestion or just where a recipe's scroll comes from.
+---@param byTravel boolean?
 ---@return integer?
-function ns.SuggestionNPC(suggestion)
+function ns.SuggestionNPC(suggestion, byTravel)
 	if suggestion.kind == VENDOR and suggestion.source then
-		return ns.NearestNPC(suggestion.source.vendors, true) or suggestion.npcID
+		return ns.NearestNPC(suggestion.source.vendors, byTravel) or suggestion.npcID
 	end
 	return suggestion.npcID
 end
 
--- Where a recipe is learned: the nearest trainer of the profession when one teaches it (up to just
--- past the skill it asks), else the nearest NPC its scroll comes from. Nil until that is read.
+-- Where a recipe is learned: the nearest trainer who teaches that recipe when one does, else the nearest NPC
+-- its scroll comes from. Nil until that is read, and for a trainer-taught recipe no trainer of your faction
+-- teaches: that is not a scroll's recipe, so no other NPC is named for it.
 ---@param profession SkillUpContext
 ---@param recipeID integer
+---@param byTravel boolean?
 ---@return integer?
-function ns.RecipeNPC(profession, recipeID)
-	local training = ns.TrainingFor(profession, recipeID)
-	if training then
-		return ns.NearestTrainer(profession, training[2] + 1, true)
+function ns.RecipeNPC(profession, recipeID, byTravel)
+	if ns.TrainingFor(profession, recipeID) then
+		return (ns.NearestRecipeTrainer(profession, recipeID, byTravel))
 	end
 	local source = C.Recipe(recipeID)
 	local kind, npcID
-	if source then
+	if source and ns.CanUseRecipeItem(source.item) then
 		kind, npcID = Kind(source)
 	end
-	return kind and ns.SuggestionNPC({ kind = kind, source = source, npcID = npcID }) or nil
+	return kind and ns.SuggestionNPC({ kind = kind, source = source, npcID = npcID }, byTravel) or nil
 end
 
 -- Scroll recipes of this profession, not trainer-taught nor learned, that base
@@ -324,7 +346,7 @@ function ns.RecipeSuggestions(profession, base)
 	for recipeID, recipe in pairs(ns.RecipeData) do
 		local source = recipe.skillLine == profession.skillLine and C.Recipe(recipeID)
 		local t = source and ns.Model.Get(recipeID)
-		local learnAt = source and ns.ScrollSkill(recipeID, source)
+		local learnAt = source and ns.CanUseRecipeItem(source.item) and ns.ScrollSkill(recipeID, source)
 		if
 			source
 			and t
@@ -442,7 +464,7 @@ function ns.AddSourceLines(tooltip, source, first)
 				L["Quest"],
 				quest.title,
 				NORMAL_FONT_COLOR,
-				OurFaction(quest.side) and HIGHLIGHT_FONT_COLOR or RED_FONT_COLOR
+				ns.SourceFactionUsable(quest.side) and HIGHLIGHT_FONT_COLOR or RED_FONT_COLOR
 			)
 		end
 	end
@@ -456,7 +478,7 @@ function ns.AddSourceLines(tooltip, source, first)
 	end
 end
 
--- The nearest trainer of this profession, of your faction, who teaches up to `cap`; nil until the
+-- The nearest trainer of this profession, of your faction, who teaches the rank ending at `cap`; nil until the
 -- profession's trainers are read.
 ---@param profession SkillUpContext
 ---@param cap number
@@ -467,6 +489,46 @@ function ns.NearestTrainer(profession, cap, byTravel)
 		return nil
 	end
 	return ns.NearestNPC(C.Trainers(profession.skillLine, cap), byTravel)
+end
+
+-- The trainers of your faction who teach one recipe and will talk to this character.
+---@param recipeID integer
+---@return integer[]
+local function RecipeTrainers(recipeID)
+	local eligible = {}
+	for _, npcID in ipairs(C.RecipeTrainers(recipeID) or {}) do
+		if C.RecipeTrainerEligible(npcID) then
+			eligible[#eligible + 1] = npcID
+		end
+	end
+	return eligible
+end
+
+-- The nearest trainer, of your faction, who teaches one recipe. A trainer whose rank cap covers the recipe
+-- is not enough: only one who lists it will talk (#722). Nil until the trainers are read, and nil when no
+-- trainer of your faction teaches it; `known` is false while nobody could say where one stands, so a caller
+-- does not read that as none teaching it.
+---@param profession SkillUpContext
+---@param recipeID integer
+---@param byTravel boolean?
+---@return integer? npcID
+---@return boolean known
+function ns.NearestRecipeTrainer(profession, recipeID, byTravel)
+	if not C.EnsureProfession(profession.skillLine) then
+		return nil, false
+	end
+	return ns.NearestNPC(RecipeTrainers(recipeID), byTravel), C.Hint(true) == nil
+end
+
+-- Whether a click could name a trainer of a recipe by travel time: what a draw asks when the straight line picks
+-- none, as from another continent.
+---@param profession SkillUpContext
+---@param recipeID integer
+---@return boolean
+function ns.TravelCanPickTrainer(profession, recipeID)
+	return TravelOrigin() ~= nil
+		and ns.TrainingFor(profession, recipeID) ~= nil
+		and Ranked(RecipeTrainers(recipeID))[1] ~= nil
 end
 
 -- Where a rank is got: the nearest vendor of its book, the nearest giver of its quest, else the nearest trainer
@@ -500,60 +562,19 @@ function ns.NearestVendor(itemID, byTravel)
 	return found and ns.NearestNPC(found.vendors, byTravel)
 end
 
--- The nearest vendor of a recipe's scroll, from the catalogue's record of who sells that recipe's scroll;
--- nil until the profession's sources are read, or for a recipe no vendor sells.
+-- The nearest vendor of a recipe's scroll, from the catalogue's record of who sells that recipe's scroll. The
+-- first ask starts the profession's reading; nil until it is read, and nil for a recipe no vendor sells or this
+-- character cannot learn.
 ---@param recipeID integer
 ---@param byTravel boolean?
 ---@return integer?
 function ns.NearestScrollVendor(recipeID, byTravel)
 	local source = C.Recipe(recipeID)
-	return source and #source.vendors > 0 and ns.NearestNPC(source.vendors, byTravel) or nil
-end
-
-local SHORTEST_PATH = "ShortestPathForever"
-local ADVENTURE_GUIDE = "AdventureGuideForever"
--- Hint keys are shared by every Forever addon (ForeverCore.Family), so they start with this addon's folder.
-local HINT_TRAVEL = "SkillUpForever:travel"
-local HINT_QUEST_CHAIN = "SkillUpForever:questChain"
-
--- Whether Shortest Path Forever is installed but switched off in the AddOns list. A read the client won't give
--- (a secret value, or no C_AddOns) is "don't know", so no line.
----@return boolean
-local function ShortestPathDisabled()
-	local ok, disabled = pcall(function()
-		local _, _, _, _, reason = C_AddOns.GetAddOnInfo(SHORTEST_PATH)
-		return reason == "DISABLED"
-	end)
-	return ok and disabled == true
-end
-
--- Under a waypoint click: what Shortest Path Forever would add. Not installed, it's one of the family hints;
--- installed but switched off, the line says how to get the feature back, under the same setting. `single` is a
--- waypoint to one fixed NPC, where there is no nearest to pick.
----@param tooltip GameTooltip
----@param single? boolean
-function ns.AddCompanionHint(tooltip, single)
-	local Family = ForeverCore.Family --[[@as ForeverFamilyAPI]]
-	local state = Family.State(SHORTEST_PATH)
-	if state == "missing" then
-		if Family.Hint(ns.db, HINT_TRAVEL, SHORTEST_PATH) then
-			GameTooltip_AddDisabledLine(
-				tooltip,
-				single and L["With Shortest Path Forever, a click leads you there."]
-					or L["With Shortest Path Forever, this picks the nearest by travel time and leads you there."]
-			)
-		end
-	elseif state == "off" and ns.db.suggestFamily ~= false and ShortestPathDisabled() then
-		GameTooltip_AddDisabledLine(tooltip, L["Enable Shortest Path Forever for walked routes and boat times."])
-	end
-end
-
--- Under an Artisan quest step, when Adventure Guide Forever isn't installed.
----@param tooltip GameTooltip
-function ns.AddQuestChainHint(tooltip)
-	if ForeverCore.Family.Hint(ns.db, HINT_QUEST_CHAIN, ADVENTURE_GUIDE) then
-		GameTooltip_AddDisabledLine(tooltip, L["Adventure Guide Forever can plan this quest chain."])
-	end
+	return source
+			and ns.CanUseRecipeItem(source.item)
+			and #source.vendors > 0
+			and ns.NearestNPC(source.vendors, byTravel)
+		or nil
 end
 
 -- "Nearest trainer  Name" over its zone and coordinates, and what a click does; without Questie, the one
@@ -561,8 +582,7 @@ end
 ---@param tooltip GameTooltip
 ---@param label string
 ---@param npcID integer?
----@param single? boolean `npcID` is the one place, not the nearest of several
-function ns.AddNearest(tooltip, label, npcID, single)
+function ns.AddNearest(tooltip, label, npcID)
 	if not npcID then
 		local hint = C.Hint(true)
 		if hint then
@@ -573,5 +593,21 @@ function ns.AddNearest(tooltip, label, npcID, single)
 	GameTooltip_AddBlankLineToTooltip(tooltip)
 	AddNPC(tooltip, label, npcID, nil, true)
 	GameTooltip_AddInstructionLine(tooltip, L["Click for a waypoint."])
-	ns.AddCompanionHint(tooltip, single)
 end
+
+-- Under a training step: the nearest trainer who teaches that recipe, or that none of your faction does. While
+-- the trainers are still being read it says what to install, as AddNearest does.
+---@param tooltip GameTooltip
+---@param profession SkillUpContext
+---@param recipeID integer
+function ns.AddRecipeTrainer(tooltip, profession, recipeID)
+	local npcID, known = ns.NearestRecipeTrainer(profession, recipeID, true)
+	if npcID or not known then
+		ns.AddNearest(tooltip, L["Nearest trainer"], npcID)
+		return
+	end
+	GameTooltip_AddBlankLineToTooltip(tooltip)
+	GameTooltip_AddColoredLine(tooltip, L["No trainer of your faction teaches this recipe."], RED_FONT_COLOR)
+end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

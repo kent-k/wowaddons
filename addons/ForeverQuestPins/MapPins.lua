@@ -4,6 +4,12 @@ local L = ns.L or setmetatable({}, { __index = function(_, key) return key end }
 ns.MapPins = ns.MapPins or {}
 local MapPins = ns.MapPins
 
+local function TaintNote(label, detail)
+    if ns.TaintWatch then
+        ns.TaintWatch:Note(label, detail)
+    end
+end
+
 -- Keep native atlas size off so pins stay PIN_SIZE. Special pins reuse the
 -- QuestNormal silhouette with desaturation + a vertex tint because Forever's
 -- QuestDaily atlas can resolve to yellow. Book-only pins use the bundled book
@@ -58,11 +64,19 @@ local lastMouseX, lastMouseY
 local liveAccum = 0
 local stitchedPins = false
 local ReprojectStitchedPins
+local HideSpawnCloud
+local HideGamepadTooltip
 -- Pins stay click-through on world and continent maps so the map can still be
 -- dragged. While Shift is held they accept clicks so Shift-click can hide them.
 local shiftClickArmed = false
 local canvasCache
 local canvasCacheName
+local pinClipFrame
+local pinClipViewport
+local pinLayer
+local pinLayerCanvas
+local pinLayerScale
+local pinWatcher
 local lastStatus = {
     viewedMap = nil,
     count = 0,
@@ -89,16 +103,17 @@ local function IsGamepadCursorVisible()
     return IsGamepadUIEnabled() and SoftCursor and SoftCursor.IsShown and SoftCursor:IsShown() or false
 end
 
-local BLIZZARD_PIN_TEMPLATES = {
-    "GroupMembersPinTemplate",
-    "WorldMapUnitPinTemplate",
-    "QuestPinTemplate",
-    "AreaPOIPinTemplate",
-    "DungeonEntrancePinTemplate",
-    "FlightPointPinTemplate",
-    "WaypointLocationPinTemplate",
-    "MapHighlightPinTemplate",
-}
+-- Never paint pins while the player is inside an instance. The dungeon map
+-- reuses WorldMapFrame, and the quest database's outdoor coordinates do not
+-- describe it, so any pin drawn there lands in the wrong place or stays after
+-- the player zones back out.
+local function PlayerIsInInstance()
+    if type(IsInInstance) ~= "function" then
+        return false
+    end
+    local ok, inInstance = pcall(IsInInstance)
+    return ok and inInstance and true or false
+end
 
 local function Norm(x, y)
     if not x or not y then
@@ -113,6 +128,135 @@ end
 local function IsOpenMapStitched()
     return OpenMapAPI and OpenMapAPI.IsStitched and OpenMapAPI.WorldFromMap
         and OpenMapAPI.MapFromWorld and OpenMapAPI.IsStitched() or false
+end
+
+-- OpenMap and Dungeon Journal can draw their own dungeon map over the world
+-- map without changing WorldMapFrame:GetMapID(). The map underneath still
+-- reports the zone or continent, so every one of its pins would paint across
+-- the dungeon art. Hide our pins while an overlay owns the map.
+-- Leatrix Maps keeps its dungeon-map table private. Its overlay is an unnamed
+-- child of the scroll container with the dungeon art on a child frame, so look
+-- for that art only after Leatrix's dungeon-map tooltip frame exists.
+local function FrameHasLeatrixDungeonArt(frame, depth)
+    if not frame or depth > 2 then
+        return false
+    end
+    local ok, regions = pcall(frame.GetRegions, frame)
+    if ok and type(regions) == "table" then
+        for i = 1, #regions do
+            local region = regions[i]
+            if region and type(region.GetTexture) == "function" then
+                local texOk, texture = pcall(region.GetTexture, region)
+                if texOk and type(texture) == "string"
+                    and texture:find("Leatrix_Maps_Dungeon", 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    local childOk, children = pcall(frame.GetChildren, frame)
+    if childOk and type(children) == "table" then
+        for i = 1, #children do
+            if FrameHasLeatrixDungeonArt(children[i], depth + 1) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function IsLeatrixDungeonMapShown()
+    local leatrix = _G.LeaMapsLC
+    if leatrix and type(leatrix.IsDungeonMapShown) == "function" then
+        local ok, shown = pcall(leatrix.IsDungeonMapShown)
+        if ok and shown then
+            return true
+        end
+    end
+    if not _G.LeaMapsDungeonTooltip then
+        return false
+    end
+    local container = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if not container or type(container.GetChildren) ~= "function" then
+        return false
+    end
+    local ok, children = pcall(container.GetChildren, container)
+    if not ok or type(children) ~= "table" then
+        return false
+    end
+    for i = 1, #children do
+        local child = children[i]
+        if child and child.IsShown and child:IsShown()
+            and FrameHasLeatrixDungeonArt(child, 0) then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsLargeMapOverlayShown()
+    local container = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if not container or type(container.GetChildren) ~= "function"
+        or type(container.GetWidth) ~= "function" or type(container.GetHeight) ~= "function" then
+        return false
+    end
+    local width, height = container:GetWidth(), container:GetHeight()
+    if not width or not height or width < 1 or height < 1 then
+        return false
+    end
+    local canvas = container.Child
+    if not canvas and WorldMapFrame.GetCanvas then
+        local ok, value = pcall(WorldMapFrame.GetCanvas, WorldMapFrame)
+        if ok then
+            canvas = value
+        end
+    end
+    local ok, children = pcall(container.GetChildren, container)
+    if not ok or type(children) ~= "table" then
+        return false
+    end
+    for i = 1, #children do
+        local child = children[i]
+        if child and child ~= canvas and child.IsShown and child:IsShown()
+            and type(child.GetWidth) == "function" and type(child.GetHeight) == "function" then
+            local childWidth, childHeight = child:GetWidth(), child:GetHeight()
+            if childWidth and childHeight
+                and childWidth >= width * 0.9 and childHeight >= height * 0.9 then
+                -- A full-map frame that takes the mouse is a map drawn over the
+                -- world map by a map addon, whatever addon it is.
+                local mouse = true
+                if type(child.IsMouseEnabled) == "function" then
+                    local mouseOk, enabled = pcall(child.IsMouseEnabled, child)
+                    mouse = not mouseOk or enabled and true or false
+                end
+                if mouse then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function IsOverlayDungeonMapShown()
+    local view = _G.OpenMapDungeonView
+    if view and type(view.IsShown) == "function" then
+        local ok, shown = pcall(view.IsShown, view)
+        if ok and shown then
+            return true
+        end
+    end
+    local journal = _G.ForeverDungeonJournal_NS
+    if journal and type(journal.IsWorldMapOverlayAttached) == "function" then
+        local ok, attached = pcall(journal.IsWorldMapOverlayAttached)
+        if ok and attached then
+            return true
+        end
+    end
+    if IsLargeMapOverlayShown() then
+        return true
+    end
+    return IsLeatrixDungeonMapShown()
 end
 
 local function InvalidateCanvas()
@@ -130,31 +274,6 @@ local function AcceptCanvas(frame, name)
         canvasCacheName = name
     end
     return frame
-end
-
--- Same parent Blizzard uses for the player arrow / quest pins. Never the
--- ScrollContainer viewport: that is window-pixel space and drifts on resize.
-local function CanvasFromBlizzardPins()
-    if not (WorldMapFrame and WorldMapFrame.EnumeratePinsByTemplate) then
-        return nil
-    end
-    for i = 1, #BLIZZARD_PIN_TEMPLATES do
-        local template = BLIZZARD_PIN_TEMPLATES[i]
-        local found
-        local ok = pcall(function()
-            for pin in WorldMapFrame:EnumeratePinsByTemplate(template) do
-                local parent = pin and pin.GetParent and pin:GetParent()
-                if parent then
-                    found = parent
-                    break
-                end
-            end
-        end)
-        if ok and found then
-            return AcceptCanvas(found, "blizzard:" .. template)
-        end
-    end
-    return nil
 end
 
 local function IsUsableCanvas(frame)
@@ -201,10 +320,6 @@ local function GetCanvas()
             end
         end
     end
-    local blizzard = CanvasFromBlizzardPins()
-    if blizzard and IsUsableCanvas(blizzard) then
-        return blizzard
-    end
     if IsUsableCanvas(WorldMapDetailFrame) then
         return AcceptCanvas(WorldMapDetailFrame, "WorldMapDetailFrame")
     end
@@ -212,6 +327,127 @@ local function GetCanvas()
         return AcceptCanvas(WorldMapButton, "WorldMapButton")
     end
     return nil
+end
+
+-- Addon frames must not be children of the map canvas. Adding them changes the
+-- canvas child list from addon code, which taints Blizzard's pin placement and
+-- blocks its protected calls in combat. Mirror the canvas on an addon clip
+-- frame and parent our pins there instead.
+--
+-- The clip frame stays on UIParent so pins keep their own strata, alpha, and
+-- draw order. A 1px watcher child of WorldMapFrame mirrors the map's visibility
+-- through OnShow/OnHide, so closing the map hides the pins without reading any
+-- map state in combat. The clip frame covers the visible scroll viewport, not
+-- the zoomable canvas, so pins stay inside the map window while OpenMap is
+-- zoomed or panned.
+local function GetPinViewport(canvas)
+    local scroll = WorldMapFrame and WorldMapFrame.ScrollContainer
+    if scroll and scroll.GetWidth then
+        return scroll
+    end
+    if WorldMapFrame and WorldMapFrame.GetWidth then
+        return WorldMapFrame
+    end
+    return canvas
+end
+
+local function GetPinLayer(canvas)
+    if not canvas then
+        if pinClipFrame then
+            pinClipFrame:Hide()
+        end
+        if pinLayer then
+            pinLayer:Hide()
+        end
+        return nil
+    end
+    if not pinClipFrame then
+        pinClipFrame = CreateFrame("Frame", "ForeverQuestPinsMapPinClip", UIParent)
+        pinClipFrame:EnableMouse(false)
+        if pinClipFrame.SetClipsChildren then
+            pinClipFrame:SetClipsChildren(true)
+        end
+        if pinClipFrame.SetFrameStrata then
+            pinClipFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+        end
+        if pinClipFrame.SetFrameLevel then
+            pinClipFrame:SetFrameLevel(1)
+        end
+        pinLayer = CreateFrame("Frame", "ForeverQuestPinsMapPinLayer", pinClipFrame)
+        pinLayer:EnableMouse(false)
+        -- Blizzard's own FrameWatcher uses the same pattern: a child frame that
+        -- stays shown so its OnShow/OnHide follow the parent's visibility.
+        pinWatcher = CreateFrame("Frame", "ForeverQuestPinsMapPinWatcher", WorldMapFrame or UIParent)
+        pinWatcher:EnableMouse(false)
+        pinWatcher:SetSize(1, 1)
+        pinWatcher:SetAlpha(0)
+        pinWatcher:Show()
+        pinWatcher:SetScript("OnShow", function()
+            -- A map opened in combat stays pinless. Showing here would flash
+            -- the pins until the next mapWatch update hides them again.
+            if InCombatLockdown and InCombatLockdown() then
+                return
+            end
+            if pinClipFrame then
+                pinClipFrame:Show()
+            end
+            if pinLayer then
+                pinLayer:Show()
+            end
+        end)
+        pinWatcher:SetScript("OnHide", function()
+            if pinClipFrame then
+                pinClipFrame:Hide()
+            end
+            if pinLayer then
+                pinLayer:Hide()
+            end
+            hoveredPin = nil
+            HideGamepadTooltip()
+            HideSpawnCloud()
+        end)
+        pinClipFrame:Show()
+        pinLayer:Show()
+    end
+    local viewport = GetPinViewport(canvas)
+    if pinClipViewport ~= viewport then
+        pinClipViewport = viewport
+        pinClipFrame:ClearAllPoints()
+        pinClipFrame:SetAllPoints(viewport)
+    end
+    local scale = 1
+    if canvas.GetEffectiveScale and pinClipFrame.GetEffectiveScale then
+        local canvasScale = canvas:GetEffectiveScale()
+        local clipScale = pinClipFrame:GetEffectiveScale()
+        if canvasScale and clipScale and clipScale > 0 then
+            scale = canvasScale / clipScale
+        end
+    end
+    if pinLayerScale ~= scale then
+        pinLayerScale = scale
+        pinLayer:SetScale(scale)
+    end
+    if pinLayerCanvas ~= canvas then
+        pinLayerCanvas = canvas
+        pinLayer:ClearAllPoints()
+        pinLayer:SetAllPoints(canvas)
+        if pinLayer.SetFrameStrata then
+            pinLayer:SetFrameStrata("FULLSCREEN_DIALOG")
+        end
+        if pinLayer.SetFrameLevel then
+            pinLayer:SetFrameLevel(1)
+        end
+    end
+    return pinLayer
+end
+
+local function HidePinLayer()
+    if pinClipFrame then
+        pinClipFrame:Hide()
+    end
+    if pinLayer then
+        pinLayer:Hide()
+    end
 end
 
 function ns.GetViewedMapID()
@@ -230,6 +466,119 @@ end
 -- Project 0-100 coordinates onto the currently viewed UiMapID.
 -- Needs C_Map.GetMapRectOnMap for continent / parent maps. If that API is
 -- missing, pins only appear when the viewed map equals the quest map.
+local function ListedDescendant(ancestorMapID, mapID)
+    local getChildren = C_Map and C_Map.GetMapChildrenInfo
+    if type(getChildren) ~= "function" then
+        return nil
+    end
+    local children = getChildren(ancestorMapID, nil, true)
+    if type(children) ~= "table" then
+        return nil
+    end
+    for i = 1, #children do
+        local child = children[i]
+        local childID = type(child) == "table" and (child.mapID or child[1]) or child
+        if childID == mapID then
+            return true
+        end
+    end
+    return false
+end
+
+local function IsMapWithinUncached(mapID, ancestorMapID)
+    if not mapID or not ancestorMapID then
+        return false
+    end
+    if mapID == ancestorMapID then
+        return true
+    end
+    local getInfo = C_Map and C_Map.GetMapInfo
+    if type(getInfo) ~= "function" then
+        -- Without map data, keep the old broad projection rather than hiding
+        -- every descendant pin.
+        return true
+    end
+    local info = getInfo(mapID)
+    if not info then
+        return true
+    end
+    if info.parentMapID == nil then
+        -- Older UiMapDetails have no parentMapID. Enumerating the viewed map's
+        -- descendants still answers the same question.
+        local listed = ListedDescendant(ancestorMapID, mapID)
+        if listed == nil then
+            return true
+        end
+        return listed
+    end
+    local seen = {}
+    local current = mapID
+    local currentInfo = info
+    for _ = 1, 16 do
+        if seen[current] then
+            return false
+        end
+        seen[current] = true
+        local parent = currentInfo.parentMapID
+        if parent == ancestorMapID then
+            return true
+        end
+        if not parent then
+            local listed = ListedDescendant(ancestorMapID, mapID)
+            if listed == nil then
+                return true
+            end
+            return listed
+        end
+        if parent == current then
+            return false
+        end
+        if parent == 0 then
+            -- A root map cannot be a descendant of the viewed map. Confirm with
+            -- the client's descendant list so a partial parent chain that
+            -- reports 0 for every map cannot hide valid pins.
+            local listed = ListedDescendant(ancestorMapID, mapID)
+            if listed == nil then
+                return false
+            end
+            return listed
+        end
+        current = parent
+        currentInfo = getInfo(current)
+        if not currentInfo then
+            return true
+        end
+    end
+    return false
+end
+
+-- The map tree is fixed for the session. One lookup per quest map keeps a
+-- continent or zone repaint from walking the same parent chain per coordinate.
+local mapWithinCache = {}
+local mapWithinCacheAncestor
+
+local function IsMapWithin(mapID, ancestorMapID)
+    if not mapID or not ancestorMapID then
+        return false
+    end
+    if mapWithinCacheAncestor ~= ancestorMapID then
+        mapWithinCacheAncestor = ancestorMapID
+        mapWithinCache = {}
+    end
+    local cached = mapWithinCache[mapID]
+    if cached ~= nil then
+        return cached
+    end
+    cached = IsMapWithinUncached(mapID, ancestorMapID)
+    mapWithinCache[mapID] = cached
+    return cached
+end
+
+local function InsideMap(nx, ny)
+    -- Tolerate floating point noise at the map edges.
+    return nx and ny and nx >= -0.001 and ny >= -0.001 and nx <= 1.001 and ny <= 1.001
+end
+
 function ns.ProjectToViewedMap(questMapID, x, y, viewedMapID)
     local nx, ny = Norm(x, y)
     if not nx or not ny or not questMapID or not viewedMapID then
@@ -245,6 +594,13 @@ function ns.ProjectToViewedMap(questMapID, x, y, viewedMapID)
     if questMapID == viewedMapID then
         return nx, ny
     end
+    -- Never project a parent map's coordinates down onto the map being viewed.
+    -- Viewing a dungeon used to import every continent pin into its small map.
+    -- A quest map must be the viewed map or one of its descendants (a dungeon
+    -- under the viewed zone, or a zone under the viewed continent).
+    if not IsMapWithin(questMapID, viewedMapID) then
+        return nil, nil
+    end
     if not (C_Map and C_Map.GetMapRectOnMap) then
         return nil, nil
     end
@@ -252,7 +608,12 @@ function ns.ProjectToViewedMap(questMapID, x, y, viewedMapID)
     if not minX or (minX == 0 and maxX == 0 and minY == 0 and maxY == 0) then
         return nil, nil
     end
-    return minX + ((maxX - minX) * nx), minY + ((maxY - minY) * ny)
+    local mapX = minX + ((maxX - minX) * nx)
+    local mapY = minY + ((maxY - minY) * ny)
+    if not InsideMap(mapX, mapY) then
+        return nil, nil
+    end
+    return mapX, mapY
 end
 
 local function TrySetAtlas(tex, name)
@@ -507,7 +868,7 @@ end
 local cloudDots = {}
 local cloudOwner
 
-local function HideSpawnCloud()
+HideSpawnCloud = function()
     for i = 1, #cloudDots do
         cloudDots[i]:Hide()
     end
@@ -528,21 +889,31 @@ local function GetGamepadTooltip()
     return gamepadTooltip
 end
 
-local function HideGamepadTooltip()
+HideGamepadTooltip = function()
     if gamepadTooltip then
         gamepadTooltip:Hide()
     end
     gamepadTooltipPin = nil
 end
 
--- Dots live on UIParent above the map but below tooltips, and they are placed
--- in screen units.
+-- The quest chain needs the private tooltip so the game's own tooltip is
+-- never re-aligned. It is the same tooltip controller hover already uses.
+local function HoverTooltip()
+    if not IsGamepadUIEnabled() and IsShiftKeyDown and IsShiftKeyDown() then
+        return GetGamepadTooltip()
+    end
+    return GameTooltip
+end
+
+-- Dots live on the clipped map pin frame above the map but below tooltips.
+-- Parenting them there keeps a spawn cloud from painting outside the visible
+-- map while OpenMap is zoomed or panned; their positions stay in screen units.
 local function SpawnCloudDot(index)
     local dot = cloudDots[index]
     if dot then
         return dot
     end
-    dot = CreateFrame("Frame", nil, UIParent)
+    dot = CreateFrame("Frame", nil, pinClipFrame or UIParent)
     dot:SetFrameStrata("FULLSCREEN_DIALOG")
     dot:SetSize(SPAWN_DOT_SIZE, SPAWN_DOT_SIZE)
     local tex = dot:CreateTexture(nil, "OVERLAY")
@@ -940,6 +1311,139 @@ local function SyncPinClicks()
     end
 end
 
+-- Chain lines come from the QuestieDB title so a long chain does not ask
+-- the client to load every quest in it.
+local function ChainTitle(questID)
+    return ns.GetQuestTitle(questID, true)
+        or L["Quest %d (title unavailable)"]:format(questID)
+end
+
+local function AddChainQuest(tooltip, questID, indent)
+    local r, g, b = 1, 1, 1
+    if ns.IsQuestFlaggedCompleted and ns.IsQuestFlaggedCompleted(questID) then
+        r, g, b = 0.62, 0.62, 0.62
+    elseif ns.IsOnQuest and ns.IsOnQuest(questID) then
+        r, g, b = 1, 0.82, 0
+    end
+    -- Deeper steps stop indenting once the chain is long, so the lines fit.
+    tooltip:AddLine(string.rep("  ", math.min(indent, 8)) .. ChainTitle(questID), r, g, b)
+end
+
+local CHAIN_LINE_LIMIT = 30
+
+-- Collects the listable lines for one quest: the quests it needs, then the
+-- quests that follow. Entries whose title is already on the tooltip are
+-- dropped, so another ID of the same repeatable quest is not listed twice.
+-- Returns nil when nothing is left to show.
+local function ChainSections(chain, questID, shownTitles)
+    local sections = {}
+    local function Add(label, ids, indents, isChain)
+        if not ids then
+            return
+        end
+        local entries = {}
+        for i = 1, #ids do
+            local title = ChainTitle(ids[i])
+            if not shownTitles[title] then
+                shownTitles[title] = true
+                entries[#entries + 1] = { id = ids[i], indent = indents and indents[i] or 1 }
+            end
+        end
+        if #entries > 0 then
+            sections[#sections + 1] = { label = label, entries = entries, isChain = isChain }
+        end
+    end
+    local required, optional = chain.Prerequisites(questID)
+    Add(L["Requires:"], required)
+    Add(L["Requires one of:"], optional)
+    local after, cut = chain.After(questID)
+    if #after > 0 then
+        local ids, indents = {}, {}
+        for i = 1, #after do
+            ids[i], indents[i] = after[i].id, after[i].indent + 1
+        end
+        Add(L["Quest chain:"], ids, indents, true)
+    end
+    if #sections == 0 then
+        return nil
+    end
+    return sections, cut
+end
+
+-- Lists each quest's prerequisites and the chain that follows it, within
+-- CHAIN_LINE_LIMIT lines across every quest on the pin. Returns whether the
+-- expanded tooltip has anything to add.
+local function AddQuestChains(tooltip, quests, expanded)
+    local chain = ns.QuestChain
+    if not chain then
+        return false
+    end
+    local shownTitles = {}
+    for i = 1, #quests do
+        local title = ns.GetQuestTitle(quests[i].id, true)
+        if title then
+            shownTitles[title] = true
+        end
+    end
+    local linesLeft, hasContent = CHAIN_LINE_LIMIT, false
+    for i = 1, #quests do
+        local questID = quests[i].id
+        local sections, cut = ChainSections(chain, questID, shownTitles)
+        if sections then
+            hasContent = true
+            if expanded and linesLeft > 0 then
+                tooltip:AddLine(" ")
+                -- On a stacked pin the hovered quest heads its block in
+                -- yellow and carries the level, since there is no other
+                -- header. A single-quest pin names it inside the chain instead.
+                if #quests > 1 then
+                    tooltip:AddLine(PinQuestLine(quests[i], false) or ChainTitle(questID), 1, 0.82, 0)
+                end
+                local more = false
+                for s = 1, #sections do
+                    local section = sections[s]
+                    local shown = math.min(#section.entries, linesLeft)
+                    if shown > 0 then
+                        tooltip:AddLine(section.label, 0.62, 0.62, 0.62)
+                        if section.isChain and #quests == 1 then
+                            tooltip:AddLine(ChainTitle(questID), 1, 0.82, 0)
+                        end
+                        for e = 1, shown do
+                            AddChainQuest(tooltip, section.entries[e].id, section.entries[e].indent)
+                        end
+                        linesLeft = linesLeft - shown
+                        if shown < #section.entries or (section.isChain and cut) then
+                            more = true
+                        end
+                    elseif section.isChain and cut then
+                        more = true
+                    end
+                end
+                if more then
+                    tooltip:AddLine(L["  (more quests not shown)"], 0.62, 0.62, 0.62)
+                end
+            end
+        end
+    end
+    return hasContent
+end
+
+-- The game's tooltip centres its lines, which hides the indentation of
+-- deeper chain quests. The chain therefore renders on the addon's own
+-- tooltip, whose text is the only text this addon re-aligns.
+local privateTooltipAligned = false
+
+local function SetTooltipJustify(tooltip, justify)
+    local prefix = tooltip:GetName() .. "TextLeft"
+    for i = 1, 60 do
+        local text = _G[prefix .. i]
+        if not text then
+            return
+        end
+        text:SetJustifyH(justify)
+    end
+end
+
 local function ShowTooltip(pin, tooltip)
     if not pin.questID and not (pin.quests and pin.quests[1]) then
         return
@@ -1007,6 +1511,13 @@ local function ShowTooltip(pin, tooltip)
     if pin.spawnCount and pin.spawnCount > 1 then
         tooltip:AddLine((L["%d possible spawn locations"]):format(pin.spawnCount), 0.8, 0.8, 0.8)
     end
+    -- Controller UI has no Shift key, so its tooltip shows neither the chain
+    -- nor the hint.
+    local showChain = not IsGamepadUIEnabled() and ns.GetOption("showQuestChain") ~= false
+    local expanded = showChain and (IsShiftKeyDown and IsShiftKeyDown() or false)
+    if showChain and AddQuestChains(tooltip, quests, expanded) and not expanded then
+        tooltip:AddLine(L["Hold Shift to see the quest chain."], 0.7, 0.7, 0.7)
+    end
     if debugOn then
         tooltip:AddLine(" ")
         tooltip:AddLine("Debug", 0.4, 0.8, 1)
@@ -1056,6 +1567,12 @@ local function ShowTooltip(pin, tooltip)
     end
     tooltip:AddLine(L["Shift-click to hide this marker."], 0.7, 0.7, 0.7)
     tooltip:Show()
+    -- Only undo the alignment after the chain set it, so controller hover,
+    -- which never shows the chain, leaves the tooltip alone.
+    if tooltip == gamepadTooltip and (expanded or privateTooltipAligned) then
+        privateTooltipAligned = expanded
+        SetTooltipJustify(tooltip, expanded and "LEFT" or "CENTER")
+    end
 end
 
 local function FindPinAtCursor(cursorX, cursorY, normalized)
@@ -1202,6 +1719,7 @@ local function HidePinQuests(pin)
     end
     HideSpawnCloud()
     GameTooltip:Hide()
+    HideGamepadTooltip()
     if count > 0 then
         -- Refresh is deferred in combat; hide now so the marker cannot be clicked again.
         pin:Hide()
@@ -1238,14 +1756,14 @@ function MapPins:OnTitleLoaded(questID)
         return
     end
     if hoveredPin.questID == questID then
-        ShowTooltip(hoveredPin, IsGamepadUIEnabled() and GetGamepadTooltip() or GameTooltip)
+        ShowTooltip(hoveredPin, HoverTooltip())
         return
     end
     local quests = hoveredPin.quests
     if quests then
         for i = 1, #quests do
             if quests[i].id == questID then
-                ShowTooltip(hoveredPin, IsGamepadUIEnabled() and GetGamepadTooltip() or GameTooltip)
+                ShowTooltip(hoveredPin, HoverTooltip())
                 return
             end
         end
@@ -1340,23 +1858,33 @@ local function RaisePin(pin, parent)
 end
 
 local function ApplyPinPoint(pin, parent)
+    if pin.GetParent and pin:GetParent() == pinLayer then
+        parent = pinLayerCanvas
+    end
     parent = parent or pin:GetParent() or GetCanvas()
+    if parent == pinLayer then
+        parent = pinLayerCanvas
+    end
     local ox, oy = CanvasOffsets(parent, pin.nx, pin.ny)
     if not ox then
         return false
     end
-    if parent and pin.GetParent and pin:GetParent() ~= parent then
-        pin:SetParent(parent)
+    local layer = GetPinLayer(parent) or parent
+    if pin.GetParent and pin:GetParent() ~= layer then
+        pin:SetParent(layer)
     end
     -- Match MapCanvas ApplyPinPosition: pin scale counters canvas zoom so the
     -- bang stays PIN_SIZE on screen in both windowed and maximized layouts.
     local canvasScale = GetCanvasScale(parent)
     local pinSize = GetPinSize(pin)
-    if pin.placedParent == parent and pin.placedX == ox and pin.placedY == oy
+    if pin.placedParent == parent and pin.placedLayer == layer
+        and pin.placedX == ox and pin.placedY == oy
         and pin.placedScale == canvasScale and pin.placedSize == pinSize then
         return true
     end
-    pin.placedParent, pin.placedX, pin.placedY, pin.placedScale, pin.placedSize = parent, ox, oy, canvasScale, pinSize
+    pin.placedParent, pin.placedLayer = parent, layer
+    pin.placedX, pin.placedY = ox, oy
+    pin.placedScale, pin.placedSize = canvasScale, pinSize
     if pin.SetIgnoreParentScale then
         pin:SetIgnoreParentScale(false)
     end
@@ -1366,11 +1894,11 @@ local function ApplyPinPoint(pin, parent)
     if not pinScale or pinScale == 0 then
         pinScale = 1
     end
-    RaisePin(pin, parent)
+    RaisePin(pin, layer)
     pin:SetAlpha(1)
     pin:Show()
     pin:ClearAllPoints()
-    pin:SetPoint("CENTER", parent, "TOPLEFT", ox / pinScale, oy / pinScale)
+    pin:SetPoint("CENTER", layer, "TOPLEFT", ox / pinScale, oy / pinScale)
     pinMoves = pinMoves + 1
     return true
 end
@@ -1411,12 +1939,14 @@ ReprojectStitchedPins = function(mapID)
 end
 
 local function AcquirePin(parent)
-    -- Never call WorldMapFrame:AcquirePin. It writes our template into the
-    -- canvas pin pools, which is shared Blizzard state. Ordinary canvas
-    -- children behave the same for our pins and leave the pools alone.
+    -- Never call WorldMapFrame:AcquirePin or parent our frames to the canvas.
+    -- Both paths write shared Blizzard state from addon code, which taints the
+    -- canvas pin placement. Our frames live on the addon layer instead.
+    local canvas = parent or GetCanvas()
+    local layer = GetPinLayer(canvas) or canvas
     local pin = table.remove(pool)
     if not pin then
-        pin = CreateFrame("Button", nil, parent)
+        pin = CreateFrame("Button", nil, layer)
         pin:RegisterForClicks("LeftButtonUp")
         if pin.EnableMouse then
             pin:EnableMouse(true)
@@ -1429,19 +1959,20 @@ local function AcquirePin(parent)
     if not pin._fqpGetCenter then
         pin._fqpGetCenter = pin.GetCenter
     end
-    pin:SetParent(parent)
+    pin:SetParent(layer)
     if pin.EnableMouse then
         pin:EnableMouse(true)
         pin:SetMouseClickEnabled(PinClicksEnabled())
     end
     pin.placedParent = nil
+    pin.placedLayer = nil
     if pin.SetIgnoreParentScale then
         pin:SetIgnoreParentScale(false)
     end
     pin:SetScale(1)
     local pinSize = GetPinSize()
     pin:SetSize(pinSize, pinSize)
-    RaisePin(pin, parent)
+    RaisePin(pin, layer)
     return pin
 end
 
@@ -1476,7 +2007,7 @@ function ForeverQuestPinsMapPinMixin:OnMouseEnter()
         -- its shared tooltip in Gamepad UI. Defer all hover to our private tooltip.
         return
     end
-    ShowTooltip(self)
+    ShowTooltip(self, HoverTooltip())
 end
 
 function ForeverQuestPinsMapPinMixin:OnMouseLeave()
@@ -1488,6 +2019,7 @@ function ForeverQuestPinsMapPinMixin:OnMouseLeave()
     end
     HideSpawnCloud()
     GameTooltip:Hide()
+    HideGamepadTooltip()
 end
 
 local function SameSpot(ax, ay, bx, by)
@@ -2019,10 +2551,34 @@ function MapPins:GetStatus()
 end
 
 function MapPins:Refresh(reason)
+    TaintNote("MapPins refresh", reason)
     -- Clear refuses to run in combat, so a refresh there would stack a second
     -- pin set. Defer the whole refresh until PLAYER_REGEN_ENABLED.
     if InCombatLockdown and InCombatLockdown() then
         lastStatus.mode = "combat-deferred"
+        return
+    end
+    if PlayerIsInInstance() then
+        -- Instances get no pins at all, not even hidden ones. Clearing here also
+        -- removes an outdoor pin set before the player zoned in.
+        self:CancelPendingRefresh()
+        self:Clear()
+        lastStatus.mode = "instance"
+        hoveredPin = nil
+        HideGamepadTooltip()
+        HideSpawnCloud()
+        HidePinLayer()
+        return
+    end
+    if IsOverlayDungeonMapShown() then
+        -- The visible map is another addon's dungeon art; the world map's ID
+        -- still points at the zone underneath, so none of its pins belong on it.
+        self:CancelPendingRefresh()
+        lastStatus.mode = "overlay-dungeon"
+        hoveredPin = nil
+        HideGamepadTooltip()
+        HideSpawnCloud()
+        HidePinLayer()
         return
     end
     if reason == "quest-level" and refreshJob and refreshJob.mapID == ns.GetViewedMapID() then
@@ -2217,14 +2773,17 @@ end
 -- quest log layout, the scroll container scale/scroll fields, and
 -- wasShowingQuestLog all come out written by ForeverQuestPins. The map reads
 -- them again when it places its pins, and in combat the protected pin calls
--- are then refused. Watch the frame from our own OnUpdate instead.
+-- are then refused. Watch the frame from our own OnUpdate instead, and skip
+-- every map call during combat. Even reading the frame's shown state there
+-- taints the map's pin placement; the post-combat poll picks up any change.
 local mapWatch = CreateFrame("Frame")
 local mapOpen = false
-local pendingMapOpen = false
-local pendingMapClose = false
+local combatPinsHidden = false
+local customDungeonMapShown = false
 local lastStitchedObserved
 local lastViewedMapID
 local lastCanvasScale
+local lastInInstance = false
 local pollAccum = 0
 local POLL_GAP = 0.05
 local sizeWatchFrames = {}
@@ -2311,9 +2870,8 @@ local function OnDisplayStateChanged()
 end
 
 local function OnMapOpen()
+    TaintNote("MapPins open")
     mapOpen = true
-    pendingMapOpen = false
-    pendingMapClose = false
     lastStitchedObserved = IsOpenMapStitched()
     lastViewedMapID = ns.GetViewedMapID()
     lastCanvasScale = CurrentCanvasScale()
@@ -2329,9 +2887,9 @@ local function OnMapOpen()
 end
 
 local function OnMapClose()
+    TaintNote("MapPins close")
     mapOpen = false
-    pendingMapOpen = false
-    pendingMapClose = false
+    customDungeonMapShown = false
     lastStitchedObserved = nil
     lastViewedMapID = nil
     lastCanvasScale = nil
@@ -2347,10 +2905,26 @@ local function OnMapClose()
     InvalidateCanvas()
     MapPins:CancelPendingRefresh()
     MapPins:Clear()
+    HidePinLayer()
 end
 
 mapWatch:SetScript("OnUpdate", function(_, elapsed)
-    local inCombat = InCombatLockdown and InCombatLockdown() or false
+    if InCombatLockdown and InCombatLockdown() then
+        -- Pins cannot be repositioned without reading map state, which taints
+        -- Blizzard's pin placement in combat. A zoom or map change would leave
+        -- them stale, so hide them for the fight and put them back afterward.
+        if not combatPinsHidden then
+            combatPinsHidden = true
+            hoveredPin = nil
+            HideGamepadTooltip()
+            HideSpawnCloud()
+        end
+        if pinClipFrame and pinClipFrame.IsShown and pinClipFrame:IsShown() then
+            HidePinLayer()
+        end
+        return
+    end
+    combatPinsHidden = false
     pollAccum = pollAccum + elapsed
     if pollAccum >= POLL_GAP then
         pollAccum = 0
@@ -2358,36 +2932,67 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
             and WorldMapFrame:IsShown() or false
         if shown ~= mapOpen then
             mapOpen = shown
-            if inCombat then
-                -- Calling map methods in combat taints the map's own pin
-                -- placement and blocks its protected SetPassThroughButtons.
-                -- Wait for regen before touching the map.
-                if shown then
-                    pendingMapOpen = true
-                    pendingMapClose = false
-                else
-                    pendingMapClose = true
-                    pendingMapOpen = false
-                end
-            elseif shown then
+            if shown then
                 OnMapOpen()
             else
                 OnMapClose()
             end
         end
     end
-    if inCombat then
-        return
-    end
-    if pendingMapOpen then
-        pendingMapOpen = false
-        OnMapOpen()
-    elseif pendingMapClose then
-        pendingMapClose = false
-        OnMapClose()
+    local inInstance = PlayerIsInInstance()
+    if inInstance ~= lastInInstance then
+        lastInInstance = inInstance
+        if inInstance then
+            if mapOpen then
+                -- Entering an instance while the map is open leaves an outdoor
+                -- pin set behind the dungeon map. Drop it now; leaving the
+                -- instance requests a clean repaint.
+                lastStatus.mode = "instance"
+                MapPins:CancelPendingRefresh()
+                hoveredPin = nil
+                HideGamepadTooltip()
+                HideSpawnCloud()
+                MapPins:Clear()
+            end
+        elseif mapOpen then
+            ns.RequestRefresh("instance-ended")
+        end
     end
     if not mapOpen then
+        customDungeonMapShown = false
         return
+    end
+    if inInstance then
+        if pinClipFrame and pinClipFrame.IsShown and pinClipFrame:IsShown() then
+            HidePinLayer()
+        end
+        return
+    end
+    if IsOverlayDungeonMapShown() then
+        if not customDungeonMapShown then
+            customDungeonMapShown = true
+            lastStatus.mode = "overlay-dungeon"
+            MapPins:CancelPendingRefresh()
+            hoveredPin = nil
+            HideGamepadTooltip()
+            HideSpawnCloud()
+        end
+        if pinClipFrame and pinClipFrame.IsShown and pinClipFrame:IsShown() then
+            HidePinLayer()
+        end
+        return
+    end
+    if customDungeonMapShown then
+        customDungeonMapShown = false
+        if #active > 0 then
+            -- The pins still match the map underneath; show them again without
+            -- rebuilding the whole set.
+            if lastStatus.mode == "overlay-dungeon" then
+                lastStatus.mode = "canvas"
+            end
+        else
+            ns.RequestRefresh("overlay-dungeon-hidden")
+        end
     end
     local viewedMapID = ns.GetViewedMapID()
     if viewedMapID ~= lastViewedMapID then
@@ -2408,6 +3013,15 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
     if shiftDown ~= shiftClickArmed then
         shiftClickArmed = shiftDown
         SyncPinClicks()
+        if hoveredPin and not IsGamepadUIEnabled() then
+            local tooltip = HoverTooltip()
+            ShowTooltip(hoveredPin, tooltip)
+            if tooltip == gamepadTooltip then
+                GameTooltip:Hide()
+            else
+                HideGamepadTooltip()
+            end
+        end
     end
     local sizeChanged = MapSizeChanged()
     if sizeChanged then
@@ -2434,6 +3048,11 @@ mapWatch:SetScript("OnUpdate", function(_, elapsed)
         liveAccum = 0
     else
         liveAccum = 0
+    end
+    if pinClipFrame and pinLayer and not pinClipFrame:IsShown()
+        and pinWatcher and pinWatcher.IsVisible and pinWatcher:IsVisible() then
+        pinClipFrame:Show()
+        pinLayer:Show()
     end
 end)
 

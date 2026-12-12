@@ -1,10 +1,59 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
 	return
 end
 local L = ns.L
+
+-- Native item buttons read the shared tooltip's state. Use a different frame for tooltips SkillUp opens.
+---@type GameTooltip?
+local ownedTooltip
+
+---@param tooltip GameTooltip
+local function ClearOwnedTooltip(tooltip)
+	tooltip:ClearLines()
+	tooltip:ClearHandlerInfo()
+	tooltip:ClearPadding()
+end
+
+---@param owner Frame
+---@param anchor TooltipAnchor
+---@return GameTooltip
+function ns.OwnTooltip(owner, anchor)
+	if not ownedTooltip then
+		local tooltipName = "SkillUpForeverTooltip"
+		ownedTooltip = CreateFrame("GameTooltip", tooltipName, UIParent, "GameTooltipTemplate") --[[@as GameTooltip]]
+		-- The stock OnHide also dispatches a global tooltip event and hides the shared battle-pet tooltip.
+		ownedTooltip:SetScript("OnHide", ClearOwnedTooltip)
+		ownedTooltip:SetScript("OnUpdate", GameTooltip_OnUpdate)
+	end
+	ownedTooltip:ClearHandlerInfo()
+	ownedTooltip:SetOwner(owner, anchor)
+	return ownedTooltip
+end
+
+---@param owner Frame
+function ns.HideOwnedTooltip(owner)
+	if ownedTooltip and ownedTooltip:IsOwned(owner) then
+		ownedTooltip:Hide()
+	end
+end
+
+-- The stock panel-tab scripts hide the shared tooltip even when the tab has no tooltip of its own.
+---@param tab Button
+function ns.WireTabTooltip(tab)
+	tab:SetScript("OnEnter", function(self)
+		local label = self:GetFontString()
+		if label and label:IsTruncated() then
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_RIGHT")
+			tooltip:SetText(label:GetText())
+			tooltip:Show()
+		end
+	end)
+	tab:SetScript("OnLeave", ns.HideOwnedTooltip)
+	tab:SetScript("OnHide", ns.HideOwnedTooltip)
+end
 
 local BAR_WIDTH = 250
 local MIN_LABEL_GAP = 18
@@ -113,6 +162,11 @@ end
 -- The one bar a tooltip has, made the first time it needs it and kept afterwards.
 ---@type SkillUpBar?
 local bar
+-- The tooltip the bar was last put into. Item tooltips hook their clearing too, so only this one's clear may hide
+-- the bar: another tooltip cleared after the recipe tooltip was drawn (a bag item refreshed or scanned after a
+-- craft) hid the bar and left its blank lines behind.
+---@type GameTooltip?
+local barTooltip
 
 -- The tooltips whose clearing has been hooked, so the bar hides and the lines kept for a tooltip are dropped.
 ---@type table<GameTooltip, true>
@@ -125,6 +179,7 @@ local hooked = {}
 ---@field mode string
 ---@field shifted boolean
 ---@field lines SkillUpTooltipLine[]
+---@field craftPrice string?
 ---@field index table<integer, { entry: SkillUpTracked, item: SkillUpNeededItem }[]>
 ---@field bags integer
 
@@ -135,15 +190,17 @@ local drawn = {}
 -- with one of these.
 local bags = 0
 
--- Cleared for anything else, the tooltip no longer has the bar's blank lines or the lines kept for it.
+-- Cleared for anything else, the tooltip no longer has the lines kept for it, nor the bar's blank lines if the bar
+-- is in it.
 ---@param tooltip GameTooltip
 local function Cleared(tooltip)
 	if not ns.Usable(tooltip) then
 		return
 	end
 	drawn[tooltip] = nil
-	if bar then
+	if bar and tooltip == barTooltip then
 		bar:Hide()
+		barTooltip = nil
 	end
 end
 
@@ -177,6 +234,7 @@ local function AddBar(tooltip, after, t, skill)
 	frame:SetPoint("TOPLEFT", _G[tooltip:GetName() .. "TextLeft" .. (after + 1)], "TOPLEFT", 0, -BAR_PADDING)
 	tooltip:SetMinimumWidth(BAR_WIDTH)
 	frame:Show()
+	barTooltip = tooltip
 	HookCleared(tooltip)
 end
 
@@ -210,18 +268,19 @@ local DAY = 86400
 ---@param price SkillUpPrice
 ---@return number?
 function ns.PriceAge(price)
-	if price.source ~= "auctionator" then
-		error("not an auction price: " .. tostring(price.source))
+	if price.ageUnavailable then
+		return nil
 	end
-	return not price.ageUnavailable and (price.days or 22) * DAY or nil
+	if price.days ~= nil then
+		return price.days * DAY
+	end
+	return price.source == "auctionator" and 22 * DAY or nil
 end
 
 ---@param price SkillUpPrice
 ---@return string
 function ns.PriceAgeText(price)
-	if price.source ~= "auctionator" then
-		error("not an auction price: " .. tostring(price.source))
-	elseif price.ageUnavailable then
+	if price.ageUnavailable or (price.days == nil and price.source ~= "auctionator") then
 		return L["unknown age"]
 	elseif price.days == nil then
 		return L["over 3 weeks ago"]
@@ -231,20 +290,36 @@ function ns.PriceAgeText(price)
 	return string.format(L["%dd ago"], price.days)
 end
 
--- What to do about a reagent with no price: auction prices come only from Auctionator or TradeSkillMaster.
+-- What to do about a reagent with no price. The
+-- chosen addon's advice comes first; an installed fallback still gets its own advice when the chosen one is absent.
 ---@return string
 function ns.UnpricedHint()
-	if ns.HasAuctionator() then
+	local provider = ns.AuctionProvider()
+	if provider == "auctionator" then
 		return L["Scan the auction house with Auctionator, or visit a vendor, to price reagents."]
-	elseif ns.HasTradeSkillMaster() then
+	elseif provider == "tsm" then
 		return L["Update TradeSkillMaster's AuctionDB with the TSM desktop app, or visit a vendor, to price reagents."]
+	elseif provider == "ahdb" then
+		return L["Scan the auction house with AHDB, or visit a vendor, to price reagents."]
+	elseif provider == "naowh" then
+		return L["Update Naowh Forever's auction data, or visit a vendor, to price reagents."]
+	elseif provider == "foreverledger" then
+		return L["Run a full scan in Forever Ledger, or visit a vendor, to price reagents."]
 	end
-	return L["Visit a vendor to price reagents. Auction prices need Auctionator or TradeSkillMaster."]
+	-- luacheck: push no max line length
+	return L["Visit a vendor to price reagents. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."]
+	-- luacheck: pop
 end
 
 ---@param price SkillUpPrice
 ---@return string
 function ns.PriceSourceText(price)
+	if price.sale then
+		if price.loot then
+			return string.format(L["you loot it from creatures, would sell for %s"], Money(price.sale))
+		end
+		return string.format(L["you gather it (%s), would sell for %s"], price.profession, Money(price.sale))
+	end
 	if price.loot and price.worth == "auction" then
 		return L["you loot it from creatures, valued at its AH price"]
 	elseif price.loot and price.worth == "vendor" then
@@ -261,12 +336,38 @@ function ns.PriceSourceText(price)
 		return L["vendor"]
 	elseif price.source == "auctionator" then
 		return string.format(L["Auctionator, %s"], ns.PriceAgeText(price))
+	elseif price.source == "ahdb" then
+		return string.format(L["AHDB, %s"], ns.PriceAgeText(price))
+	elseif price.source == "naowh" then
+		return string.format(L["Naowh Forever, %s"], ns.PriceAgeText(price))
+	elseif price.source == "foreverledger" then
+		return string.format(L["Forever Ledger, %s"], ns.PriceAgeText(price))
 	elseif price.source == "tsm" then
 		return L["TradeSkillMaster"]
 	elseif price.source == "auction" then
-		return L["price unknown"]
+		if price.unknown then
+			return L["price unknown"]
+		end
+		return L["Auction house"] .. ", " .. ns.PriceAgeText(price)
 	end
 	error("unknown price source: " .. tostring(price.source))
+end
+
+-- An unpriced reagent can still have a recipe this player can learn.
+---@param itemID integer
+---@return string?
+local function ReagentLearnSource(itemID)
+	local professions
+	for _, recipeID in ipairs(ns.MakersOf(itemID)) do
+		professions = professions or ns.PlayerProfessions()
+		local profession = professions[ns.RecipeData[recipeID].skillLine]
+		if profession and not ns.IsLearned(recipeID) and not ns.SpecialisationLocked(recipeID) then
+			local source = ns.LearnSource(profession, recipeID)
+			if source then
+				return ns.LearnSourceText(source)
+			end
+		end
+	end
 end
 
 -- One line per reagent with its price and source, then the craft and per-skill-up totals.
@@ -279,16 +380,17 @@ local function AddCost(tooltip, recipeID, d)
 		return
 	end
 	GameTooltip_AddBlankLineToTooltip(tooltip)
-	for _, reagent in ipairs(reagents) do
+	local stock = ns.RecipeUsesStock(recipeID) and {} or nil
+	local shares = stock and ns.StockShares(reagents, stock)
+	for index, reagent in ipairs(reagents) do
 		local name = C_Item.GetItemNameByID(reagent.itemID) or string.format(L["item %d"], reagent.itemID)
 		local left = reagent.quantity > 1 and string.format("%s x%d", name, reagent.quantity) or name
-		local price = ns.Price(reagent.itemID)
-		-- The line and the Reagents total below must price a reagent the same way: the total counts what it
-		-- costs to obtain, cheaper to craft where a known recipe beats buying it, so the line does too (#360).
-		-- An unknown auction price costs nothing in the plan but is still no number to show.
-		local each = price and not price.unknown and (ns.ObtainCost and ns.ObtainCost(reagent.itemID) or price.copper)
-			or nil
-		local maker = each and price and each < price.copper and ns.SubCraft and ns.SubCraft(reagent.itemID)
+		local caps = shares and shares[index]
+		local reagentStock = stock and ns.StockFor(stock, caps)
+		local each, maker, price = ns.PriceRecipeReagent(reagent, reagentStock)
+		if stock and reagentStock then
+			ns.SpendStock(stock, reagentStock, caps)
+		end
 		if each then
 			local source = maker and L["crafted"] or (price and ns.PriceSourceText(price) or L["crafted"])
 			tooltip:AddDoubleLine(
@@ -302,7 +404,9 @@ local function AddCost(tooltip, recipeID, d)
 				1
 			)
 		else
-			tooltip:AddDoubleLine(left, L["no price"], 1, 1, 1, 0.5, 0.5, 0.5)
+			local source = ReagentLearnSource(reagent.itemID)
+			local detail = source and string.format(L["%s (%s)"], L["no price"], source) or L["no price"]
+			tooltip:AddDoubleLine(left, detail, 1, 1, 1, 0.5, 0.5, 0.5)
 		end
 	end
 	if not d.cost then
@@ -310,39 +414,83 @@ local function AddCost(tooltip, recipeID, d)
 		return
 	end
 	tooltip:AddDoubleLine(L["Reagents"], Money(d.cost), 1, 0.82, 0, 1, 1, 1)
-	local net = d.net
-	if d.value and net then
-		local sells = d.value.quantity ~= 1 and string.format(L["Sells for x%g"], d.value.quantity) or L["Sells for"]
-		tooltip:AddDoubleLine(
-			sells,
-			string.format(
-				"%s |cff808080(%s)|r",
-				Money(d.value.copper),
-				d.value.source == "auction" and L["AH"] or L["vendor"]
-			),
-			1,
-			0.82,
-			0,
-			1,
-			1,
-			1
-		)
-		-- A loss carries the same red minus the per-skill-up line below uses, so the two rows read alike (#360).
-		tooltip:AddDoubleLine(
-			net < 0 and L["Profit per craft"] or L["Net per craft"],
-			ns.FormatSigned(math.abs(net), net < 0),
-			1,
-			0.82,
-			0,
-			1,
-			1,
-			1
-		)
+	-- Vendor and auction are always shown side by side, so a small vendor loss can be compared with a possible
+	-- auction profit. The profit follows the row's own per-craft or per-skill-up choice. Disenchant is absent under
+	-- the explicit #464 hold until authoritative Forever yield data exists.
+	local comparedSale = false
+	---@param label string
+	---@param value SkillUpValue
+	local function AddSaleValue(label, value)
+		comparedSale = true
+		local net = d.cost - value.copper
+		local per = ns.db.rowCost == "skillup" and d.chance and ns.Model.CostPerSkillUp(net, d.chance)
+		local detail
+		if per then
+			detail = string.format(L["%s profit per skill-up"], ns.FormatSigned(math.abs(per), per < 0))
+		else
+			detail = string.format(L["%s profit per craft"], ns.FormatSigned(math.abs(net), net < 0))
+		end
+		tooltip:AddDoubleLine(label, string.format(L["%s (%s)"], Money(value.copper), detail), 1, 0.82, 0, 1, 1, 1)
 	end
-	local perSkillUp = d.perSkillUp
+	if ns.db.craftValue ~= "none" then
+		local values = ns.CraftSaleValues(recipeID)
+		if values.vendor then
+			AddSaleValue(L["Vendor sell price"], values.vendor)
+		end
+		if values.auction then
+			AddSaleValue(L["Auction price"], values.auction)
+		end
+		if d.value and d.value.volume ~= nil then
+			tooltip:AddDoubleLine(
+				L["TSM regional sales per day"],
+				string.format("%.2f", d.value.volume),
+				1,
+				0.82,
+				0,
+				1,
+				1,
+				1
+			)
+			GameTooltip_AddDisabledLine(tooltip, L["Average sold per auction house in your region, reported by TSM."])
+		end
+		-- The regional sale average is neither a vendor nor a listing, so it keeps its own line and its own name.
+		local net, perSkillUp = d.net, d.perSkillUp
+		if d.value and d.value.source == "sale" and net then
+			comparedSale = true
+			local sells = d.value.quantity ~= 1 and string.format(L["Sells for x%g"], d.value.quantity)
+				or L["Sells for"]
+			tooltip:AddDoubleLine(
+				sells,
+				string.format("%s |cff808080(%s)|r", Money(d.value.copper), L["Region sale average"]),
+				1,
+				0.82,
+				0,
+				1,
+				1,
+				1
+			)
+
+			tooltip:AddDoubleLine(
+				net < 0 and L["Profit per craft"] or L["Net per craft"],
+				ns.FormatSigned(math.abs(net), net < 0),
+				1,
+				0.82,
+				0,
+				1,
+				1,
+				1
+			)
+			if perSkillUp then
+				local label = perSkillUp < 0 and L["Profit per skill-up"] or L["Per skill-up"]
+				tooltip:AddDoubleLine(label, ns.FormatSigned(math.abs(perSkillUp), perSkillUp < 0), 1, 0.82, 0, 1, 1, 1)
+			end
+		end
+	end
+	-- Resale can be unknown while the reagents and chance are known. Keep their crafting-cost estimate without
+	-- claiming a net cost or treating an unknown sale as zero.
+	local perSkillUp = not comparedSale and ns.Model.CostPerSkillUp(d.cost, d.chance)
 	if perSkillUp then
-		local label = perSkillUp < 0 and L["Profit per skill-up"] or L["Per skill-up"]
-		tooltip:AddDoubleLine(label, ns.FormatSigned(math.abs(perSkillUp), perSkillUp < 0), 1, 0.82, 0, 1, 1, 1)
+		tooltip:AddDoubleLine(L["Per skill-up"], ns.FormatSigned(perSkillUp, false), 1, 0.82, 0, 1, 1, 1)
 	end
 end
 
@@ -382,25 +530,20 @@ function ns.ShowRecipeTooltip(_, row, data)
 	local recipeInfo = Professions.GetHighestLearnedRecipe(info) or info
 	local ctx = ns.SkillContext()
 	local d = ns.Describe(recipeInfo, ctx)
-	-- Where an unlearned recipe is learned: the added row already carries the bundle's source, and one the
-	-- client itself lists unlearned reads the same trainer and scroll tables, so a hover never walks the
-	-- profession's recipes or rebuilds the route.
-	---@type SkillUpLearnSource|SkillUpUnlearnedRecipe|nil
-	local learn = recipeInfo.skillUpUnlearned
-	if not learn and recipeInfo.learned == false and ctx then
-		learn = ns.LearnSource(ctx, recipeInfo.recipeID)
-	end
 
-	local tooltip = GameTooltip
+	local learn = recipeInfo.learned == false and ctx and ns.LearnSource(ctx, recipeInfo.recipeID) or nil
 	local where = ns.db.recipeTooltip
-	if where == "cursor" then
-		tooltip:SetOwner(row, "ANCHOR_CURSOR")
-	elseif where == "row" then
-		tooltip:SetOwner(row, "ANCHOR_RIGHT")
-	else
+	local anchor = where == "cursor" and "ANCHOR_CURSOR" or where == "row" and "ANCHOR_RIGHT" or "ANCHOR_NONE"
+	-- Blizzard can display a truncated name for this row before sending RecipeListOnEnter.
+	---@type Region?
+	local nativeOwner = where == "row" and GameTooltip:GetOwner() or nil
+	local belowLabel = nativeOwner and nativeOwner == row.Label
+	local tooltip = ns.OwnTooltip(row, belowLabel and "ANCHOR_NONE" or anchor)
+	if belowLabel then
+		tooltip:SetPoint("TOPLEFT", GameTooltip, "BOTTOMLEFT", 0, -4)
+	elseif anchor == "ANCHOR_NONE" then
 		-- Beside the window, past the side tabs on its right edge and level with the first: by the row, the
 		-- tooltip covered the reagents (#163).
-		tooltip:SetOwner(row, "ANCHOR_NONE")
 		tooltip:SetPoint("TOPLEFT", ProfessionsFrame.ProfessionsOverviewTab or ProfessionsFrame, "TOPRIGHT", 4, 0)
 	end
 	GameTooltip_SetTitle(tooltip, recipeInfo.name)
@@ -422,13 +565,34 @@ function ns.ShowRecipeTooltip(_, row, data)
 	end
 	if learn then
 		GameTooltip_AddDisabledLine(tooltip, string.format(L["Not learned · %s"], ns.LearnSourceText(learn)))
+		if learn.kind == "trainer" and ctx then
+			local training = ns.TrainingFor(ctx, recipeInfo.recipeID)
+			local fee = training and training[1]
+			if fee ~= nil then
+				tooltip:AddDoubleLine(L["Trainer"], Money(fee), 1, 1, 1, 1, 1, 1)
+			end
+		elseif learn.kind == "scroll" and learn.itemID then
+			local price = ns.Price(learn.itemID)
+			-- An unknown record is a placeholder the planner keeps for ranking, not a price: with Buy reagents on
+			-- it carries copper 0. Printing it would tell a player the pattern is free.
+			if price and not price.unknown then
+				tooltip:AddDoubleLine(
+					L["Recipe item"],
+					string.format("%s |cff808080(%s)|r", Money(price.copper), ns.PriceSourceText(price)),
+					1,
+					1,
+					1,
+					1,
+					1,
+					1
+				)
+			end
+		end
 	end
 	for _, buff in ipairs(BuffLines(recipeInfo.recipeID)) do
 		GameTooltip_AddColoredLine(tooltip, buff.text, buff.color)
 	end
-	if ns.db.showCost then
-		AddCost(tooltip, recipeInfo.recipeID, d)
-	end
+	AddCost(tooltip, recipeInfo.recipeID, d)
 	tooltip:Show()
 end
 
@@ -484,6 +648,77 @@ end
 ---@return SkillUpTooltipLine
 local function ShiftHintLine(count)
 	return { kind = "shiftHint", count = count }
+end
+
+-- Recipe patterns are identified by the bundled RecipeScrolls table, never by parsing arbitrary item text. It is
+-- keyed by recipe, so it is turned around by pattern once rather than walked on every hover (#1094).
+---@type table<integer, integer[]>?
+local recipesByPattern
+
+---@param itemID integer
+---@return integer[]?
+local function RecipesTaughtBy(itemID)
+	if not recipesByPattern then
+		recipesByPattern = {}
+		for recipeID, scroll in pairs(ns.RecipeScrolls) do
+			local pattern = scroll[1]
+			local recipeIDs = recipesByPattern[pattern]
+			if not recipeIDs then
+				recipeIDs = {}
+				recipesByPattern[pattern] = recipeIDs
+			end
+			recipeIDs[#recipeIDs + 1] = recipeID
+		end
+		for _, recipeIDs in pairs(recipesByPattern) do
+			table.sort(recipeIDs)
+		end
+	end
+	return recipesByPattern[itemID]
+end
+
+---@param itemID integer
+---@return SkillUpTooltipLine[]
+local function PatternProfitLines(itemID)
+	if ns.db.craftValue == "none" or not ns.RecipeScrolls then
+		return {}
+	end
+	local recipeIDs = RecipesTaughtBy(itemID)
+	if not recipeIDs then
+		return {}
+	end
+	local lines = {}
+	for _, recipeID in ipairs(recipeIDs) do
+		local recipe = ns.RecipeData[recipeID]
+		local info
+		if recipe then
+			info = {}
+			for key, value in pairs(recipe) do
+				info[key] = value
+			end
+			info.recipeID = recipeID
+		end
+		local d = info and ns.Describe(info, ns.SkillContext())
+		local values = d and d.cost and ns.CraftSaleValues(recipeID)
+		for _, sale in
+			ipairs(values and { { "Vendor sell price", values.vendor }, { "Auction price", values.auction } } or {})
+		do
+			local label, value = sale[1], sale[2]
+			if value then
+				local net = d.cost - value.copper
+				lines[#lines + 1] = DoubleLine(
+					L[label],
+					string.format(
+						"%s (%s %s)",
+						Money(value.copper),
+						L[net < 0 and "Profit per craft" or "Net per craft"],
+						ns.FormatSigned(math.abs(net), net < 0)
+					),
+					ns.COLORS.green
+				)
+			end
+		end
+	end
+	return lines
 end
 
 -- Route lines are drawn from the tracked routes and the bags as they are now: declared before Draw, built
@@ -612,19 +847,31 @@ local function RouteTexts(itemID)
 	local lines = {}
 	local rows = index[itemID]
 	if rows then
-		local have = ns.Have(itemID)
-		for _, row in ipairs(rows) do
-			local item = row.item
-			lines[#lines + 1] = {
-				text = string.format(
-					L["Route: %d/%d · %s to %d"],
-					math.min(have, item.need),
-					item.need,
-					row.entry.plan.profession.name,
-					row.entry.plan.target
-				),
-				good = have >= item.need,
-			}
+		local indexInRows = 1
+		while indexInRows <= #rows do
+			local entry = rows[indexInRows].entry
+			---@type number?
+			local have = 0
+			local need = 0
+			repeat
+				local item = rows[indexInRows].item
+				local held = ns.RouteDemand.Held(item)
+				have = have and held and have + held
+				need = need + item.need
+				indexInRows = indexInRows + 1
+			until not rows[indexInRows] or rows[indexInRows].entry ~= entry
+			if have then
+				lines[#lines + 1] = {
+					text = string.format(
+						L["Route: %d/%d · %s to %d"],
+						math.min(have, need),
+						need,
+						entry.plan.profession.name,
+						entry.plan.target
+					),
+					good = have >= need,
+				}
+			end
 		end
 	end
 	routeTexts[itemID] = { index = index, bags = bags, lines = lines }
@@ -694,6 +941,12 @@ local function UsedInLines(uses)
 		end
 		local band, color = Band(use.t, use.skill)
 		local name = C_Spell.GetSpellName(use.recipeID) or string.format(L["recipe %d"], use.recipeID)
+		-- The game's own profession name, so a line says which of your professions the recipe belongs to (#670).
+		local recipe = ns.RecipeData[use.recipeID]
+		local profession = recipe and C_TradeSkillUI.GetTradeSkillDisplayName(recipe.skillLine)
+		if profession then
+			name = string.format(L["%s: %s"], profession, name)
+		end
 		lines[#lines + 1] = DoubleLine(use.learned and name or string.format(L["%s (unlearned)"], name), band, color)
 	end
 	return lines
@@ -703,12 +956,14 @@ end
 -- same tooltip again only draws it. Anything that can move a line drops the lot (Core/Changes.lua).
 ---@type table<integer, table<string, SkillUpTooltipLine[]>>
 local itemLines = {}
+---@type table<integer, string|false>
+local craftPrices = {}
 -- A gathering line, by the skill line it is for and the skill it asks; nil is an unknown requirement.
 ---@type table<string, SkillUpTooltipLine[]>
 local gatherLines = {}
 
 local function ClearTooltipLines()
-	itemLines, gatherLines = {}, {}
+	itemLines, craftPrices, gatherLines = {}, {}, {}
 	drawn = {}
 end
 ns.WhenStale("tooltipCache", ClearTooltipLines)
@@ -731,6 +986,39 @@ end
 ns.WhenStale("tooltipRouteTools", ValidateRouteNeeds)
 
 ---@param itemID integer
+---@return string?
+local function CraftedItemPrice(itemID)
+	local cached = craftPrices[itemID]
+	if cached ~= nil then
+		return cached or nil
+	end
+	local makers = ns.MakersOf(itemID)
+	if #makers == 0 then
+		craftPrices[itemID] = false
+		return nil
+	end
+	local cheapest
+	for _, recipeID in ipairs(makers) do
+		local output = ns.RecipeOutput(recipeID)
+		if output and output.itemID == itemID then
+			local cost = ns.CraftCost(recipeID)
+			if cost then
+				local each = cost / output.quantity
+				cheapest = cheapest and math.min(cheapest, each) or each
+			end
+		end
+	end
+	local sale = ns.AuctionatorSalePrice(itemID)
+	local line = string.format(
+		L["Crafting cost: %s / Auctionator sale: %s"],
+		cheapest and Money(cheapest) or "?",
+		sale and Money(sale) or "?"
+	)
+	craftPrices[itemID] = line
+	return line
+end
+
+---@param itemID integer
 ---@param mode string
 ---@param shifted boolean
 ---@return SkillUpTooltipLine[]
@@ -745,13 +1033,25 @@ local function ItemLines(itemID, mode, shifted)
 	if lines then
 		return lines
 	end
+	-- Off shows only what a pattern's recipe makes against its sale, cached like the other modes so the client
+	-- setting the same tooltip again describes nothing (#1094).
+	if mode == "off" then
+		lines = PatternProfitLines(itemID)
+		variants[key] = lines
+		return lines
+	end
 	local uses = Uses(itemID)
 	lines = {}
 	for _, line in ipairs(MadeByLines(itemID)) do
 		lines[#lines + 1] = line
 	end
+	for _, line in ipairs(PatternProfitLines(itemID)) do
+		lines[#lines + 1] = line
+	end
 	-- Drawn from the route index and the bags when the tooltip is set, never baked into this item's cache.
-	lines[#lines + 1] = RouteLine(itemID)
+	if ns.db.showTooltipRoute then
+		lines[#lines + 1] = RouteLine(itemID)
+	end
 	if mode == "route" then
 		if shifted and #uses > 0 then
 			for _, line in ipairs(UsedInLines(uses)) do
@@ -781,14 +1081,15 @@ local function AddUses(tooltip, data)
 		return
 	end
 	local mode = ns.db.reagentTooltip
-	if mode == "off" or not itemID then
+	if not itemID then
 		return
 	end
-	if mode ~= "route" and mode ~= "full" then
+	if mode ~= "off" and mode ~= "route" and mode ~= "full" then
 		error("unknown reagent tooltip mode: " .. tostring(mode))
 	end
 	local shifted = mode == "route" and IsShiftKeyDown()
 	local lines = ItemLines(itemID, mode, shifted)
+	local craftPrice = ns.db.craftedItemTooltip and CraftedItemPrice(itemID) or nil
 	local index = RouteNeedsIndex()
 	local last = drawn[tooltip]
 	if
@@ -797,6 +1098,7 @@ local function AddUses(tooltip, data)
 		and last.mode == mode
 		and last.shifted == shifted
 		and last.lines == lines
+		and last.craftPrice == craftPrice
 		and last.index == index
 		and last.bags == bags
 	then
@@ -804,27 +1106,24 @@ local function AddUses(tooltip, data)
 	end
 	HookCleared(tooltip)
 	Draw(tooltip, lines)
+	if craftPrice and not (last and last.itemID == itemID and last.craftPrice == craftPrice) then
+		GameTooltip_AddNormalLine(tooltip, craftPrice)
+	end
 	drawn[tooltip] = {
 		itemID = itemID,
 		mode = mode,
 		shifted = shifted,
 		lines = lines,
+		craftPrice = craftPrice,
 		index = index,
 		bags = bags,
 	}
 end
 
--- Shift changes what an item tooltip shows, so redraw the one on screen.
----@param key string
-local function OnModifierChanged(_, _, key)
-	if (key == "LSHIFT" or key == "RSHIFT") and ns.db.reagentTooltip == "route" and GameTooltip:IsShown() then
-		-- Read through ns.Readable first, as AddUses does: a secret id errors even on its truth test.
-		local itemID = ns.Readable((select(3, GameTooltip:GetItem())))
-		if itemID and GameTooltip.RefreshData then
-			GameTooltip:RefreshData()
-		end
-	end
-end
+-- Shift changes what an item tooltip shows, but only the client may redraw its own tooltip: a RefreshData from
+-- here wrote the tooltip's refresh state as ours and the game then refused to use a bag's item (#708). Our lines
+-- are added below the client's and cannot be taken back in place, so they follow the next tooltip the client
+-- itself sets, which reads IsShiftKeyDown then.
 
 -- Gathering (#122): the skill a herb or ore node asks, found by the name on its tooltip, and a gatherable
 -- corpse's. Both are coloured from your live skill with Classic's gathering bands (Model.GatherThresholds).
@@ -870,16 +1169,23 @@ local function FirstLine(data)
 	return first and ns.Readable(first.leftText)
 end
 
--- A herb or ore node, by its tooltip's name. The bundled names are classic-db's English ones, so another
--- client language shows nothing rather than a wrong match.
+-- A herb or ore node, by the gameobject entry in its tooltip's GUID.
 ---@param tooltip GameTooltip
 ---@param data TooltipData
 local function AddNodeSkill(tooltip, data)
-	if not ns.Usable(tooltip) or not ns.db.gatherTooltip or GetLocale() ~= "enUS" then
+	if not ns.Usable(tooltip) or not ns.db.gatherTooltip then
 		return
 	end
-	local name = FirstLine(data)
-	local node = name and ns.NodeSkills[name]
+	-- The object's GUID carries its gameobject entry in every client language (#826).
+	-- A tooltip without an entry uses the bundled names for the client's locale.
+	local guid = data and ns.Readable(data.guid)
+	local entry = type(guid) == "string" and tonumber(guid:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
+	local node = entry and ns.NodeEntrySkills[entry]
+	if not entry then
+		local names = ns.NodeSkills[GetLocale()]
+		local name = FirstLine(data)
+		node = names and name and names[name]
+	end
 	if node then
 		AddGatherLine(tooltip, node[1], node[2])
 	end
@@ -935,7 +1241,6 @@ function ns.AttachItemTooltips()
 	TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, AddUses)
 	TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Object, AddNodeSkill)
 	TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, AddCorpseSkill)
-	local events = CreateFrame("Frame")
-	events:RegisterEvent("MODIFIER_STATE_CHANGED")
-	events:SetScript("OnEvent", OnModifierChanged)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -19,8 +19,6 @@ local SKIPPED_ICON = "Interface\\Icons\\INV_Misc_Note_01"
 local GOLD = CreateColor(1, 0.82, 0)
 -- A source a reagent's row can name with the client's own minimap art: there is no auction gavel.
 local SOURCE_ICON = { auction = "auctioneer", vendor = "reagents" }
--- An Auctionator price older than a day is flagged: auction prices move that fast.
-local STALE_AFTER = 24 * 3600
 
 ---@type SkillUpPage
 local page
@@ -39,15 +37,18 @@ end
 local function ItemName(itemID)
 	local name = C_Item.GetItemNameByID(itemID)
 	if not name then
-		C_Item.RequestLoadItemDataByID(itemID)
+		ns.RequestItemData(itemID)
 		name = string.format(L["item %d"], itemID)
 	end
 	return name
 end
 
----@param copper number
+---@param copper number?
 ---@return string
 local function Money(copper)
+	if copper == nil then
+		return L["price unknown"]
+	end
 	return ns.FormatNet(ns.Model.RoundMoney(math.abs(copper)), copper < 0)
 end
 
@@ -166,6 +167,11 @@ end
 local function RecipeMenu(recipeID)
 	return function(_, root)
 		root:CreateTitle(RecipeName(recipeID))
+		if not ns.IsLearned(recipeID) and not ns.GamepadUI() and selected == ns.OpenSkillLine() then
+			root:CreateButton(L["Preview recipe"], function()
+				ns.ShowRecipe(recipeID)
+			end)
+		end
 		root:CreateButton(L["Not this recipe"], function()
 			ns.SetSkipped(recipeID, true)
 		end)
@@ -195,9 +201,12 @@ local function CraftTooltip(tooltip, profession, craft)
 	AddToolLines(tooltip, recipeID)
 	GameTooltip_AddBlankLineToTooltip(tooltip)
 	AddReagentLines(tooltip, recipeID, craft.crafts)
-	AddLine(tooltip, L["Cost"], Money(ns.StepCost(recipeID, craft.crafts)))
-	if ns.IsLearned(recipeID) and profession.skillLine == ns.OpenSkillLine() then
-		GameTooltip_AddInstructionLine(tooltip, L["Click to open the recipe."])
+	AddLine(tooltip, L["Cost"], Money(ns.StepCost(recipeID, craft.crafts, craft)))
+	if profession.skillLine == ns.OpenSkillLine() then
+		local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
+		if (info and info.learned) or not ns.GamepadUI() then
+			GameTooltip_AddInstructionLine(tooltip, L["Click to open the recipe."])
+		end
 	end
 	AddSkipHint(tooltip)
 end
@@ -226,15 +235,17 @@ local function TrainTooltip(tooltip, profession, step)
 		RecipeTitle(tooltip, step.recipeID, string.format(L["Train %s"], RecipeName(step.recipeID)))
 		GameTooltip_AddHighlightLine(tooltip, string.format(L["Taught by %s trainers."], profession.name))
 	end
-	AddLine(tooltip, step.scroll and L["Price"] or L["Fee"], Money(step.fee))
+	local priceLabel = step.source == "auction" and L["Auction house"] or step.scroll and L["Price"] or L["Fee"]
+	AddLine(tooltip, priceLabel, Money(step.fee))
 	RequiresLine(tooltip, profession, step.reqSkill)
 	AddLine(tooltip, L["First used at"], tostring(step.usedAt))
 	AddBands(tooltip, profession, step.recipeID)
-	ns.AddNearest(
-		tooltip,
-		step.scroll and L["Nearest vendor"] or L["Nearest trainer"],
-		step.scroll and ns.NearestScrollVendor(step.recipeID, true) or ns.NearestTrainer(profession, step.cap, true)
-	)
+	-- An auction house pattern has no NPC to point at.
+	if step.scroll and step.source ~= "auction" then
+		ns.AddNearest(tooltip, L["Nearest vendor"], ns.NearestScrollVendor(step.recipeID, true))
+	elseif not step.scroll then
+		ns.AddRecipeTrainer(tooltip, profession, step.recipeID)
+	end
 	AddSkipHint(tooltip)
 end
 
@@ -265,18 +276,15 @@ local function RankTooltip(tooltip, profession, rank)
 		local npcID, label = ns.NearestForRank(profession, rank, true)
 		ns.AddNearest(tooltip, label, npcID)
 	end
-	if rank.quest then
-		ns.AddQuestChainHint(tooltip)
-	end
 end
 
--- A waypoint to the nearest trainer teaching up to `cap`.
+-- A waypoint to the nearest trainer teaching a recipe.
 ---@param profession SkillUpProfession
----@param cap number
+---@param recipeID integer
 ---@return fun()
-local function TrainerClick(profession, cap)
+local function TrainerClick(profession, recipeID)
 	return function()
-		local npcID = ns.NearestTrainer(profession, cap, true)
+		local npcID = ns.NearestRecipeTrainer(profession, recipeID, true)
 		if npcID then
 			ns.SetWaypoint(npcID)
 		end
@@ -293,6 +301,17 @@ local function ScrollClick(recipeID)
 			ns.SetWaypoint(npcID)
 		end
 	end
+end
+
+-- Where a recipe is got: an auction house pattern has no NPC to go to.
+---@param profession SkillUpProfession
+---@param training SkillUpPlanTraining
+---@return fun()?
+local function TrainingClick(profession, training)
+	if training.source == "auction" then
+		return nil
+	end
+	return training.scroll and ScrollClick(training.recipeID) or TrainerClick(profession, training.recipeID)
 end
 
 -- A waypoint to where a rank is got: its book's vendor, its quest's giver, or a trainer.
@@ -346,11 +365,11 @@ end
 
 ---@param plan SkillUpPlan
 ---@param recipeID integer
----@return string
+---@return string? status nil when the route uses the pin: its "Pinned:" title already says so
 local function PinStatus(plan, recipeID)
 	for _, craft in ipairs(plan.crafts) do
 		if craft.recipeID == recipeID then
-			return L["Pinned for skill-ups."]
+			return nil
 		end
 	end
 	local profession = plan.profession
@@ -384,7 +403,7 @@ local function RenderPinned(list, plan)
 			color = NORMAL_FONT_COLOR,
 			tooltip = function(tooltip)
 				RecipeTitle(tooltip, recipe.recipeID, recipe.name)
-				GameTooltip_AddHighlightLine(tooltip, PinStatus(plan, recipe.recipeID))
+				GameTooltip_AddHighlightLine(tooltip, PinStatus(plan, recipe.recipeID) or L["Pinned for skill-ups."])
 				GameTooltip_AddInstructionLine(tooltip, L["The newest pin takes priority where skill ranges overlap."])
 				AddSkipHint(tooltip)
 			end,
@@ -411,7 +430,6 @@ local function RenderSkipped(list, profession)
 	list:Add({
 		icon = SKIPPED_ICON,
 		text = title,
-		detail = L["Not in this route: you chose Not this recipe."],
 		color = GRAY_FONT_COLOR,
 		tooltip = function(tooltip)
 			GameTooltip_SetTitle(tooltip, title)
@@ -421,7 +439,7 @@ local function RenderSkipped(list, profession)
 			GameTooltip_AddInstructionLine(tooltip, L["Click to show a recipe again."])
 		end,
 		click = function(row)
-			GameTooltip_Hide()
+			ns.HideOwnedTooltip(row)
 			ForeverCore.ContextMenu(row, Menu)
 		end,
 		menu = Menu,
@@ -443,14 +461,13 @@ local function SuggestionTooltip(tooltip, profession, suggestion)
 		AddLine(tooltip, L["Scroll"], Money(price))
 	end
 	GameTooltip_AddBlankLineToTooltip(tooltip)
-	local npcID = ns.SuggestionNPC(suggestion)
+	local npcID = ns.SuggestionNPC(suggestion, true)
 	ns.AddSourceLines(tooltip, suggestion.source, npcID)
 	if npcID then
 		GameTooltip_AddInstructionLine(
 			tooltip,
 			string.format(L["Click for a waypoint to %s."], ns.NPCLocation(npcID).name)
 		)
-		ns.AddCompanionHint(tooltip, true)
 	end
 	GameTooltip_AddInstructionLine(tooltip, L["Shift-click to link the scroll."])
 	AddSkipHint(tooltip)
@@ -466,7 +483,7 @@ local function SuggestionClick(suggestion)
 				ChatFrameUtil.InsertLink(link)
 			end
 		else
-			local npcID = ns.SuggestionNPC(suggestion)
+			local npcID = ns.SuggestionNPC(suggestion, true)
 			if npcID then
 				ns.SetWaypoint(npcID)
 			end
@@ -534,7 +551,10 @@ local function RenderRoute(list, plan)
 			list:Add({
 				icon = RecipeIcon(subcraft.recipeID),
 				text = string.format(L["Craft %d× %s"], subcraft.crafts, RecipeName(subcraft.recipeID)),
-				detail = string.format(L["makes %d %s"], subcraft.made, itemName),
+				-- "Craft 24× Light Leather" already says it makes 24: the detail is only for a recipe that
+				-- yields another count.
+				detail = subcraft.made ~= subcraft.crafts and string.format(L["makes %d %s"], subcraft.made, itemName)
+					or nil,
 				color = NORMAL_FONT_COLOR,
 				tooltip = function(tooltip)
 					SubCraftTooltip(tooltip, subcraft)
@@ -566,18 +586,22 @@ local function RenderRoute(list, plan)
 				tooltip = function(tooltip)
 					TrainTooltip(tooltip, profession, training)
 				end,
-				click = scroll and ScrollClick(training.recipeID) or TrainerClick(profession, training.cap),
+				click = TrainingClick(profession, training),
 				menu = RecipeMenu(training.recipeID),
 			})
 		elseif craft then
-			local money = Money(ns.StepCost(craft.recipeID, craft.crafts))
+			local money = Money(ns.StepCost(craft.recipeID, craft.crafts, craft))
 			local current = craft == currentCraft
+			local detail = craft.station
+					and string.format(L["Skill %d to %d, %s, at %s"], craft.from, craft.to, money, craft.station)
+				or string.format(L["Skill %d to %d, %s"], craft.from, craft.to, money)
+			if craft.held then
+				detail = string.format(L["%s, uses materials you have"], detail)
+			end
 			list:Add({
 				icon = RecipeIcon(craft.recipeID),
-				text = RecipeName(craft.recipeID),
-				detail = craft.station
-						and string.format(L["%d crafts to %d, %s, at %s"], craft.crafts, craft.to, money, craft.station)
-					or string.format(L["%d crafts to %d, %s"], craft.crafts, craft.to, money),
+				text = string.format(L["Craft %d× %s"], craft.crafts, RecipeName(craft.recipeID)),
+				detail = detail,
 				color = ns.COLORS[craft.color],
 				current = current,
 				tooltip = function(tooltip)
@@ -598,14 +622,17 @@ local function RenderRoute(list, plan)
 	end
 	if #plan.crafts > 0 and plan.unpriced > 0 then
 		list:Message(
-			string.format(L["Route incomplete: %d recipes left out, their reagents not priced yet."], plan.unpriced)
+			string.format(
+				L["Route incomplete: %d recipes left out because their costs or sale values are unknown."],
+				plan.unpriced
+			)
 		)
 	end
 	local notice = ns.RouteNotice(plan)
 	if notice then
 		list:Message(
 			string.format(
-				L["This route is mostly %s: %d recipes are left out until their reagents are priced."],
+				L["This route is mostly %s: %d recipes are left out until their costs or sale values are known."],
 				ItemName(notice.itemID),
 				notice.recipes
 			),
@@ -616,6 +643,9 @@ local function RenderRoute(list, plan)
 		-- Nothing to craft and nothing to train: an uncapped profession with no priced craft still says so in
 		-- the list, rather than drawing an empty route (#190).
 		list:Message(string.format(L["No step yet: learn or train a %s recipe that skills up."], profession.name))
+	end
+	if #plan.crafts > 0 then
+		list:Message(ns.RouteSparesNote(), ns.COLORS.unknown)
 	end
 	RenderPinned(list, plan)
 	RenderSkipped(list, profession)
@@ -629,13 +659,13 @@ local LIMITED_VENDOR = L["vendor, limited stock"]
 local function ReagentTooltip(tooltip, item)
 	tooltip:SetItemByID(item.itemID)
 	GameTooltip_AddBlankLineToTooltip(tooltip)
-	local have = ns.Have(item.itemID)
-	AddLine(tooltip, L["Have (bags and bank)"], tostring(have))
+	local have = ns.RouteDemand.Held(item)
+	AddLine(tooltip, L["Have (bags and bank)"], have and tostring(have) or "?")
 	AddLine(tooltip, L["Route needs"], tostring(item.need))
 	for _, alt in ipairs(ns.AltCounts(item.itemID)) do
 		AddLine(tooltip, string.format(L["On %s"], alt.name), tostring(alt.count), GRAY_FONT_COLOR)
 	end
-	local price = ns.Price(item.itemID)
+	local price = item.allocatedPrice or ns.Price(item.itemID)
 	if not price or price.unknown then
 		GameTooltip_AddDisabledLine(tooltip, ns.UnpricedHint())
 		return
@@ -653,10 +683,13 @@ local function ReagentTooltip(tooltip, item)
 		AddLine(tooltip, L["To buy"], Money(price.copper * (item.need - have)))
 	end
 	if item.source == "vendor" then
-		if item.limited then
-			GameTooltip_AddNormalLine(tooltip, string.format(L["Sells %d at a time"], item.limited))
+		-- The vendor a click leads to, and that vendor's own limit.
+		local vendor = ns.RouteDemand.Vendors(item, true)[1]
+		local limit = vendor and ns.IsLimitedStock(item.itemID, vendor)
+		if limit then
+			GameTooltip_AddNormalLine(tooltip, string.format(L["Sells %d at a time"], limit))
 		end
-		ns.AddNearest(tooltip, L["Nearest vendor"], ns.NearestVendor(item.itemID, true))
+		ns.AddNearest(tooltip, L["Nearest vendor"], vendor)
 	end
 end
 
@@ -667,7 +700,7 @@ local function RenderUnpriced(list, items)
 		local name = C_Item.GetItemNameByID(itemID)
 		if not name then
 			-- ITEM_DATA_LOAD_RESULT redraws once the name arrives.
-			C_Item.RequestLoadItemDataByID(itemID)
+			ns.RequestItemData(itemID)
 			name = string.format(L["item %d"], itemID)
 		end
 		list:Add({
@@ -693,10 +726,10 @@ local function RenderReagents(list, reagents)
 		local name = C_Item.GetItemNameByID(item.itemID)
 		if not name then
 			-- ITEM_DATA_LOAD_RESULT redraws once the name arrives.
-			C_Item.RequestLoadItemDataByID(item.itemID)
+			ns.RequestItemData(item.itemID)
 			name = string.format(L["item %d"], item.itemID)
 		end
-		local have = ns.Have(item.itemID)
+		local have = ns.RouteDemand.Held(item)
 		local sourceText = item.limited and LIMITED_VENDOR or SOURCE_TEXT[item.source]
 		list:Add({
 			icon = C_Item.GetItemIconByID(item.itemID) or 134400,
@@ -705,9 +738,9 @@ local function RenderReagents(list, reagents)
 			-- The bar under the name already shows the bags against the route's need, so the line names only
 			-- where the reagent comes from.
 			detail = sourceText,
-			detailColor = have >= item.need and ns.COLORS.green or HIGHLIGHT_FONT_COLOR,
-			bar = { have = math.min(have, item.need), need = item.need },
-			barColor = have >= item.need and ns.COLORS.green or ns.COLORS.yellow,
+			detailColor = have ~= nil and have >= item.need and ns.COLORS.green or HIGHLIGHT_FONT_COLOR,
+			bar = have and { have = math.min(have, item.need), need = item.need } or nil,
+			barColor = have ~= nil and have >= item.need and ns.COLORS.green or ns.COLORS.yellow,
 			sourceIcon = SOURCE_ICON[item.source],
 			tooltip = function(tooltip)
 				ReagentTooltip(tooltip, item)
@@ -718,13 +751,27 @@ local function RenderReagents(list, reagents)
 					HandleModifiedItemClick(link)
 					return
 				end
-				local vendor = item.source == "vendor" and ns.NearestVendor(item.itemID, true)
+				local vendor = ns.RouteDemand.Vendors(item, true)[1]
 				if vendor then
 					ns.SetWaypoint(vendor)
 				end
 			end,
 		})
 	end
+end
+
+-- An Auctionator price older than a day is flagged: auction prices move that fast.
+local STALE_AFTER = 24 * 3600
+
+-- The Route page and its manual search use the same freshness rule.
+---@param price SkillUpPrice
+---@return boolean
+function ns.StaleAuctionPrice(price)
+	if price.source ~= "auctionator" then
+		return false
+	end
+	local age = ns.PriceAge(price)
+	return age == nil or age > STALE_AFTER
 end
 
 -- Identify the auction source and flag prices that need a fresh scan.
@@ -734,14 +781,11 @@ end
 local function AuctionPriceStatus(reagents)
 	local found, stale, tsm
 	for _, item in ipairs(reagents) do
-		local price = ns.Price(item.itemID)
+		local price = item.allocatedPrice or ns.Price(item.itemID)
 		tsm = tsm or (price and price.source == "tsm")
 		if price and price.source == "auctionator" then
 			found = true
-			local age = ns.PriceAge(price)
-			if age == nil or age > STALE_AFTER then
-				stale = true
-			end
+			stale = stale or ns.StaleAuctionPrice(price)
 		end
 	end
 	if not found then
@@ -757,15 +801,9 @@ end
 ---@return boolean
 local function NeedsAuctionScan(reagents)
 	for _, item in ipairs(reagents) do
-		local price = ns.Price(item.itemID)
-		if not price then
+		local price = item.allocatedPrice or ns.Price(item.itemID)
+		if not price or ns.StaleAuctionPrice(price) then
 			return true
-		end
-		if price.source == "auctionator" then
-			local age = ns.PriceAge(price)
-			if age == nil or age > STALE_AFTER then
-				return true
-			end
 		end
 	end
 	return false
@@ -784,29 +822,29 @@ end
 
 -- The route's vendor reagents it still needs, whose vendor can be named.
 ---@param reagents SkillUpNeededItem[]
----@return integer[]
+---@return SkillUpNeededItem[]
 local function VendorItems(reagents)
 	local items = {}
 	for _, item in ipairs(reagents) do
-		if item.source == "vendor" and ns.Have(item.itemID) < item.need then
-			items[#items + 1] = item.itemID
+		local have = ns.RouteDemand.Held(item)
+		if item.source == "vendor" and have and have < item.need then
+			items[#items + 1] = item
 		end
 	end
 	return items
 end
 
 -- The nearest vendor selling any of the route's missing vendor reagents, by the travel integration.
----@param itemIDs integer[]
+---@param items SkillUpNeededItem[]
 ---@return integer?
-local function NearestRouteVendor(itemIDs)
-	local candidates = {}
-	for _, itemID in ipairs(itemIDs) do
-		local npcID = ns.NearestVendor(itemID, true)
-		if npcID then
-			candidates[#candidates + 1] = npcID
+local function NearestRouteVendor(items)
+	local npcIDs = {}
+	for _, item in ipairs(items) do
+		for _, npcID in ipairs(ns.RouteDemand.Vendors(item, true)) do
+			npcIDs[#npcIDs + 1] = npcID
 		end
 	end
-	return ns.NearestNPC(candidates, true)
+	return ns.NearestNPC(npcIDs, true)
 end
 
 -- Whether pricing instead of getting it yourself could change this route: at least one reagent is one this
@@ -884,12 +922,6 @@ end
 -- The step last drawn, so the client's own recipe-selection events can redraw the same step.
 ---@type SkillUpCraft?
 local currentCraft
--- The recipe the client was asked to open and has not shown yet, so a redraw does not ask again.
----@type integer?
-local requestedRecipe
--- The recipe of the step last drawn, so a new step asks for its recipe again.
----@type integer?
-local appliedRecipe
 
 -- The recipe the crafting page shows, or nil when it shows none. Reading it is taint free; selecting one
 -- in Blizzard's list from addon code wrote the selection and schematic the craft path reads (#350).
@@ -916,27 +948,27 @@ local function FirstRecipeID(recipeInfo)
 	return recipeInfo and recipeInfo.recipeID
 end
 
--- Ask the client to show the route's recipe, as its own recipe tracker does, and say whether the page shows
--- it now. Opening is C_TradeSkillUI.OpenRecipe's job: never select, Init or Show Blizzard's page from here
--- (#350, #376).
+-- Whether the crafting page shows the route's recipe, rank chains included. The player selects it: a click on
+-- the recipe's name finds it in the client's list (ns.ShowRecipe), and nothing here selects for them.
 ---@param recipeID integer
 ---@return boolean
-local function RequestRecipe(recipeID)
+local function ShowsRecipe(recipeID)
 	local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
-	if not (info and info.learned) then
-		return false
-	end
-	local first = FirstRecipeID(info)
 	local shown = ShownRecipe()
-	if shown and FirstRecipeID(shown) == first then
-		requestedRecipe = nil
-		return true
+	return info ~= nil and info.learned and shown ~= nil and FirstRecipeID(shown) == FirstRecipeID(info)
+end
+
+-- Deferred refreshes must resolve the current Plan owner, never replay an
+-- action record captured before combat, a bag event or a configuration change.
+local function FreshCraft()
+	local profession = selected and ns.RouteProfessions()[selected]
+	if not profession then
+		return { text = L["Craft next"], reason = L["Nothing to craft on this route."] }
 	end
-	if requestedRecipe ~= first then
-		requestedRecipe = first
-		C_TradeSkillUI.OpenRecipe(recipeID)
+	local plan, planning = ns.TrackedPlan(profession)
+	if plan and not planning then
+		return ns.NextCraft(plan)
 	end
-	return false
 end
 
 ---@param craft SkillUpCraft
@@ -944,9 +976,6 @@ local function ApplyCraft(craft)
 	local button = page.Craft
 	local recipeID, count = craft.recipeID, craft.count
 	button.recipeID, button.count = recipeID, count
-	if recipeID ~= appliedRecipe then
-		appliedRecipe, requestedRecipe = recipeID, nil
-	end
 
 	local craftingPage = ProfessionsFrame and ProfessionsFrame.CraftingPage
 	---@cast craftingPage SkillUpCraftingPage
@@ -957,7 +986,7 @@ local function ApplyCraft(craft)
 	-- Create All is the button the client disables when a recipe cannot be made in batches.
 	local canCreateAll = createAll and createAll:IsEnabled() and craftable > 0
 	local all = canCreateAll and count and count >= craftable
-	local onRecipe = recipeID and count and count > 0 and RequestRecipe(recipeID)
+	local onRecipe = recipeID and count and count > 0 and ShowsRecipe(recipeID)
 	local ready = onRecipe and create and create:IsEnabled()
 
 	-- A secure type="click" presses the Professions window's own Create button, as Blizzard's own gamepad code
@@ -985,7 +1014,8 @@ local function ApplyCraft(craft)
 
 	local reason = CraftReason(craft)
 	if not reason and recipeID and count and count > 0 and not ready then
-		reason = L["The game's Craft button is not ready for this recipe."]
+		reason = onRecipe and L["The game's Craft button is not ready for this recipe."]
+			or string.format(L["Select %s in the recipe list first."], RecipeName(recipeID))
 	end
 	-- The button keeps one plain label and one width; the recipe and its count are named beside it and in
 	-- the tooltip, never in the button text.
@@ -1023,7 +1053,10 @@ end
 -- The route page owns the button while it shows; a change on the native page is not ours to answer.
 local function RefreshCraft()
 	if currentCraft and page:IsShown() then
-		SetCraft(currentCraft)
+		local craft = FreshCraft()
+		if craft then
+			SetCraft(craft)
+		end
 	end
 end
 
@@ -1068,7 +1101,10 @@ local function ApplyPendingRoute()
 		page.CraftCount:SetShown(queued.craftShown)
 	end
 	if queued.craft then
-		ApplyCraft(queued.craft)
+		local craft = FreshCraft()
+		if craft then
+			SetCraft(craft)
+		end
 	end
 end
 
@@ -1091,16 +1127,17 @@ local function Render()
 	page.Skill:SetShown(profession ~= nil)
 	SetProtected("targetShown", profession ~= nil)
 	SetProtected("trackEnabled", profession ~= nil)
-	ShowCraft(profession ~= nil)
 	SetProtected("collectChecked", ns.CollectMode() == "auction")
 	page.RouteList:Begin()
 	page.ReagentList:Begin()
 	if not profession then
 		currentCraft = nil
+		ShowCraft(false)
 		SetCollectEnabled(false)
 		SetProtected("vendorShown", false)
 		page.vendorItems = {}
 		page.MoneyText:SetText("")
+		page.Money.money, page.Money.unpriced = nil, nil
 		page.RouteList:Message(L["Learn a crafting profession to plan a route."])
 		page.RouteList:Finish()
 		page.ReagentList:Finish()
@@ -1109,7 +1146,22 @@ local function Render()
 	ProfessionsFrame:SetPortraitToAsset(profession.icon)
 	page.Skill:SetFormattedText(L["Skill  %d/%d     Target"], profession.base, profession.max)
 	LayoutHeader()
-	local plan = ns.PlanRoute(profession)
+	SetProtected("trackChecked", ns.IsTracked(selected))
+	local plan, planning = ns.TrackedPlan(profession)
+	if not plan then
+		currentCraft = nil
+		ShowCraft(false)
+		SetCollectEnabled(false)
+		SetProtected("vendorShown", false)
+		page.vendorItems = {}
+		page.MoneyText:SetText("")
+		page.Money.money, page.Money.unpriced = nil, nil
+		page.RouteList:Message(planning and "…" or UNKNOWN)
+		page.RouteList:Finish()
+		page.ReagentList:Finish()
+		return
+	end
+	ShowCraft(not planning)
 	RenderMoney(plan)
 	if not page.Target:HasFocus() then
 		page.Target:SetText(tostring(plan.target))
@@ -1130,8 +1182,8 @@ local function Render()
 		-- The route is incomplete; the reagents it left out are named, not silently dropped.
 		RenderUnpriced(page.ReagentList, ns.UnpricedReagents(plan))
 	end
-	local listName = ns.AuctionListName(profession.name)
-	if listName and ns.HasAuctionator() and ns.CollectMode() == "auction" then
+	local listName = ns.KeptAuctionList(selected, profession.name)
+	if listName then
 		page.ReagentList:Message(string.format(L["Kept in the Auctionator list '%s'."], listName))
 	end
 	local vendorItems = VendorItems(reagents)
@@ -1144,8 +1196,9 @@ local function Render()
 	end
 	page.RouteList:Finish()
 	page.ReagentList:Finish()
-	SetProtected("trackChecked", ns.IsTracked(selected))
-	SetCraft(craft)
+	if not planning then
+		SetCraft(craft)
+	end
 end
 
 -- Coalesces bursts of list/skill/price/bag updates into one plan.
@@ -1233,33 +1286,30 @@ local function CreateHeader()
 	local moneyText = money:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	moneyText:SetPoint("LEFT")
 	money:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip_SetTitle(GameTooltip, L["Cost"])
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+		GameTooltip_SetTitle(tooltip, L["Cost"])
 		if self.money then
-			AddLine(GameTooltip, L["Reagents"], Money(self.money.buy))
-			AddLine(GameTooltip, L["Fees"], Money(self.money.fees))
+			AddLine(tooltip, L["Reagents"], Money(self.money.buy))
+			AddLine(tooltip, L["Fees"], Money(self.money.fees))
 			if self.money.sells > 0 then
-				AddLine(GameTooltip, L["Sales"], Money(self.money.sells))
+				AddLine(tooltip, L["Sales"], Money(self.money.sells))
 			end
 			if self.money.unknown > 0 then
-				GameTooltip_AddNormalLine(
-					GameTooltip,
-					string.format(L["%d reagents have no price"], self.money.unknown)
-				)
+				GameTooltip_AddNormalLine(tooltip, string.format(L["%d reagents have no price"], self.money.unknown))
 			end
 			if (self.unpriced or 0) > 0 then
 				GameTooltip_AddNormalLine(
-					GameTooltip,
+					tooltip,
 					string.format(
-						L["Route incomplete: %d recipes left out, their reagents not priced yet."],
+						L["Route incomplete: %d recipes left out because their costs or sale values are unknown."],
 						self.unpriced
 					)
 				)
 			end
 		end
-		GameTooltip:Show()
+		tooltip:Show()
 	end)
-	money:SetScript("OnLeave", GameTooltip_Hide)
+	money:SetScript("OnLeave", ns.HideOwnedTooltip)
 	page.Money = money
 	page.MoneyText = moneyText
 end
@@ -1307,36 +1357,33 @@ local function CreateButtons()
 	end)
 	craft:SetMotionScriptsWhileDisabled(true)
 	craft:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
 		if self.reason then
-			GameTooltip_SetTitle(GameTooltip, self.reason)
+			GameTooltip_SetTitle(tooltip, self.reason)
 		elseif self.planned then
-			GameTooltip_SetTitle(GameTooltip, self.title)
+			GameTooltip_SetTitle(tooltip, self.title)
 			if self.count < self.planned then
 				GameTooltip_AddNormalLine(
-					GameTooltip,
+					tooltip,
 					string.format(L["Your bags allow %d of the route's %d."], self.count, self.planned)
 				)
 			end
 			GameTooltip_AddNormalLine(
-				GameTooltip,
+				tooltip,
 				string.format(
 					L["The route asks for %d to reach %d in 9 runs of 10; a worse run needs more."],
 					self.planned,
 					self.to
 				)
 			)
-			GameTooltip_AddInstructionLine(GameTooltip, string.format(L["Click to craft %d."], self.clickCount or 1))
+			GameTooltip_AddInstructionLine(tooltip, string.format(L["Click to craft %d."], self.clickCount or 1))
 			if self.shiftCount then
-				GameTooltip_AddInstructionLine(
-					GameTooltip,
-					string.format(L["Shift-click crafts all %d."], self.shiftCount)
-				)
+				GameTooltip_AddInstructionLine(tooltip, string.format(L["Shift-click crafts all %d."], self.shiftCount))
 			end
 		end
-		GameTooltip:Show()
+		tooltip:Show()
 	end)
-	craft:SetScript("OnLeave", GameTooltip_Hide)
+	craft:SetScript("OnLeave", ns.HideOwnedTooltip)
 	craft:SetSize(CRAFT_WIDTH, 22)
 	page.Craft = craft
 
@@ -1363,12 +1410,12 @@ local function CreateButtons()
 		Render()
 	end)
 	collect:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip_SetTitle(GameTooltip, L["Buy reagents at the auction house"])
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+		GameTooltip_SetTitle(tooltip, L["Buy reagents at the auction house"])
 		if page.collectChanges ~= false then
 			-- luacheck: push no max line length
 			GameTooltip_AddNormalLine(
-				GameTooltip,
+				tooltip,
 				(ns.db.valueGathered or ns.db.auctionOnly)
 						and L["On (the default), a reagent you could gather, fish or loot from creatures is bought at a vendor or the auction house. Off, getting it yourself costs what it would sell for."]
 					or L["On (the default), a reagent you could gather, fish or loot from creatures is bought at a vendor or the auction house. Off, getting it yourself costs nothing."]
@@ -1376,13 +1423,13 @@ local function CreateButtons()
 			-- luacheck: pop
 		else
 			GameTooltip_AddDisabledLine(
-				GameTooltip,
+				tooltip,
 				L["Nothing on this route can be gathered, fished or looted by you, so the switch changes nothing for it."]
 			)
 		end
-		GameTooltip:Show()
+		tooltip:Show()
 	end)
-	collect:SetScript("OnLeave", GameTooltip_Hide)
+	collect:SetScript("OnLeave", ns.HideOwnedTooltip)
 	local label = collect:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	label:SetPoint("LEFT", collect, "RIGHT", 4, 0)
 	label:SetText(L["Buy reagents"])
@@ -1401,14 +1448,16 @@ local function CreateButtons()
 		end
 	end)
 	vendor:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip_SetTitle(GameTooltip, L["Vendor reagents"])
-		ns.AddNearest(GameTooltip, L["Nearest vendor"], NearestRouteVendor(page.vendorItems))
-		GameTooltip:Show()
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+		GameTooltip_SetTitle(tooltip, L["Vendor reagents"])
+		ns.AddNearest(tooltip, L["Nearest vendor"], NearestRouteVendor(page.vendorItems))
+		tooltip:Show()
 	end)
-	vendor:SetScript("OnLeave", GameTooltip_Hide)
+	vendor:SetScript("OnLeave", ns.HideOwnedTooltip)
 	page.Vendor = vendor
 	local shoppingList = CreateFrame("Button", nil, page, "SharedButtonSmallTemplate") --[[@as Button]]
+	-- This button has no tooltip. Its inherited leave script still hides GameTooltip.
+	shoppingList:SetScript("OnLeave", nil)
 	shoppingList:SetSize(110, 22)
 	shoppingList:SetText(L["Shopping list"])
 	shoppingList:SetScript("OnClick", function()
@@ -1426,24 +1475,21 @@ local function CreateButtons()
 		ns.Changed("replan")
 	end)
 	replan:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip_SetTitle(GameTooltip, L["Replan"])
-		GameTooltip_AddNormalLine(GameTooltip, L["Plan this route again from today's prices and recipes."])
-		GameTooltip:Show()
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+		GameTooltip_SetTitle(tooltip, L["Replan"])
+		GameTooltip_AddNormalLine(tooltip, L["Plan this route again from today's prices and recipes."])
+		tooltip:Show()
 	end)
-	replan:SetScript("OnLeave", GameTooltip_Hide)
+	replan:SetScript("OnLeave", ns.HideOwnedTooltip)
 	page.Replan = replan
 end
 
 -- Occupies the crafting page's place, as the overview page does.
 local function CreatePage()
-	page = CreateFrame("Frame", nil, ProfessionsFrame) --[[@as SkillUpPage]]
-	page:SetAllPoints(ProfessionsFrame.CraftingPage)
-	page:SetFrameLevel(ProfessionsFrame.CraftingPage:GetFrameLevel())
-	-- What's Training? paints its own page at the portrait container's level, over CraftingPage's, and never
-	-- hides it when another tab is chosen. HIGH sits above that page and below dialogs, so this one keeps the
-	-- clicks while both are open.
-	page:SetFrameStrata("HIGH")
+	local parent = ns.Pages.Parent()
+	page = CreateFrame("Frame", nil, parent) --[[@as SkillUpPage]]
+	page:SetAllPoints(ProfessionsFrame)
+	page:SetFrameLevel(math.max(ProfessionsFrame.CraftingPage:GetFrameLevel(), parent:GetFrameLevel() + 1))
 	page:Hide()
 	CreateHeader()
 	CreateButtons()
@@ -1508,21 +1554,73 @@ local function Prepare()
 	selected = professions[open] and open or professions[selected] and selected or next(professions)
 end
 
--- Back to the crafting page, as its tab would, with the recipe selected.
+-- Back to the crafting page, as its tab would, with the recipe found for the player to select. This is every
+-- SkillUp way to a recipe: Route, Gear, the shopping list and the tracker menu.
+--
+-- Selecting is left to the player's click on the client's own row, because nothing else selects cleanly here.
+-- C_TradeSkillUI.OpenRecipe closes an open Professions window on this client: it raises TRADE_SKILL_CLOSE and
+-- answers with the recipe's child skill line, which the window never reopens for (#840). Selecting from addon
+-- code (the list's SelectRecipe, the page's Init or SelectRecipe) writes the selection and schematic the craft
+-- path reads, so a potion or a conversion is refused until /reload (#350, #376). The client's own search box
+-- only sets the client's name filter, and the client rebuilds its list from its own event.
 ---@param recipeID integer
 ---@param anyProfession? boolean Open it even when the route page shows another profession.
 function ns.ShowRecipe(recipeID, anyProfession)
 	local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
-	if not (info and info.learned and (anyProfession or selected == ns.OpenSkillLine())) then
+	if not (anyProfession or selected == ns.OpenSkillLine()) then
 		return
 	end
-	-- Let the client open its own recipe. Showing the page and selecting the recipe here wrote the recipe
-	-- list's selection and the schematic from addon code, and the craft path reads them: a potion or a
-	-- conversion could then be refused until /reload (#350). C_TradeSkillUI.OpenRecipe hands the same
-	-- selection to Blizzard's own code, as its recipe tracker and crafted gear page do.
-	ProfessionsFrame.CraftingPage:Show()
-	ProfessionsFrame:RefreshRightTabs()
-	C_TradeSkillUI.OpenRecipe(recipeID)
+	-- A closed window, or one on another profession, has no row of this recipe to find. The player opens the
+	-- profession themselves (the client refuses OpenTradeSkill from addon code, forever-core#538), and
+	-- OpenRecipes says so, as SkillUp's other ways into a closed window do.
+	local recipe = ns.RecipeData[recipeID]
+	local skillLine = recipe and recipe.skillLine
+	if not (ProfessionsFrame and ProfessionsFrame:IsShown()) or (skillLine and skillLine ~= ns.OpenSkillLine()) then
+		if skillLine then
+			SkillUpForever.API.OpenRecipes(skillLine)
+		end
+		return
+	end
+	if not (info and info.learned) then
+		local name = info and info.name or (recipe and C_Spell.GetSpellName(recipeID))
+		if name and not ns.GamepadUI() then
+			ForeverCore.ProfessionTabs.ShowNative()
+			ns.ShowUnlearnedRecipePreview(ProfessionsFrame.CraftingPage --[[@as SkillUpCraftingPage]], recipeID, name)
+		end
+		return
+	end
+
+	-- Hand the window back first: while SkillUp's side tab is selected the client's crafting page is only alpha
+	-- hidden, so showing it raises no OnShow and its own hand-back never runs. The recipe would then be selected
+	-- behind SkillUp's page, where the player cannot see it (#683).
+	ForeverCore.ProfessionTabs.ShowNative()
+	-- ShowNative gives the client its own crafting page back; showing the page from here would run its OnShow
+	-- as addon code (#350).
+	local shown = ShownRecipe()
+	if shown and FirstRecipeID(shown) == FirstRecipeID(info) then
+		-- No row is clicked and the client raises no selection change, so nothing else closes a preview over it.
+		ns.CloseRecipePreview()
+		return
+	end
+	local craftingPage = ProfessionsFrame.CraftingPage --[[@as SkillUpCraftingPage]]
+	craftingPage.RecipeList.SearchBox:SetText(info.name)
+end
+
+-- The route can show any of the player's professions inside an open Professions window.
+-- Opening a closed window still belongs to the player's spellbook control.
+---@param skillLine integer?
+---@return boolean
+function ns.OpenRoute(skillLine)
+	if not skillLine or InCombatLockdown() or not ns.RouteProfessions()[skillLine] then
+		return false
+	end
+	if not ProfessionsFrame or not ProfessionsFrame:IsShown() then
+		return SkillUpForever.API.OpenRecipes(skillLine)
+	end
+	ns.Pages.Select("route")
+	selected = skillLine
+	Render()
+	return true
 end
 
 function ns.AttachRoute()
@@ -1531,7 +1629,7 @@ function ns.AttachRoute()
 		id = "route",
 		title = L["Route"],
 		setting = function()
-			return ns.db.showRouteTab
+			return ns.db.showProfessionTabs and ns.db.showRouteTab
 		end,
 		page = page,
 		prepare = Prepare,
@@ -1564,3 +1662,5 @@ function ns.AttachRoute()
 		ns.WhenEvent(event, AfterBlizzard)
 	end
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

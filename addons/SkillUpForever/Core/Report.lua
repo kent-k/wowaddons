@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -47,11 +47,17 @@ function ns.ReportLines()
 			db.reagentTooltip,
 			db.sortMode
 		),
-		("Providers: QuestieDB %s, AtlasLoot %s, Auctionator %s, TradeSkillMaster %s"):format(
+		(
+			"Providers: QuestieDB %s, AtlasLoot %s, Auctionator %s, TradeSkillMaster %s, AHDB %s, Naowh Forever %s, "
+			.. "Forever Ledger %s"
+		):format(
 			ns.Questie.State(),
 			Provider(ns.AtlasLoot.Ready() or (ns.AtlasLoot.Idle() and "off") or false),
 			Provider(ns.HasAuctionator()),
-			Provider(ns.HasTradeSkillMaster())
+			Provider(ns.HasTradeSkillMaster()),
+			Provider(ns.HasAHDB()),
+			Provider(ns.HasNaowhForever()),
+			Provider(ns.HasForeverLedger())
 		),
 	}
 	local professions = ns.PlayerProfessions()
@@ -124,3 +130,5 @@ function ns.ReportLines()
 	AddDetails(lines, wrong, 1)
 	return lines
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local addonName, ns = ...
 
 if ns.broken then
@@ -10,7 +10,7 @@ local frame
 -- keeps the scope the page asked for.
 ---@type integer?
 local scope
-local body, scroll, copyWindow, copyEdit, shown, footer, summary
+local body, scroll, copyWindow, copyEdit, shown, footer, summary, spares
 -- The body's headings, rows and empty state, made once and reused: a refresh shows what it needs and hides the
 -- rest, so nothing from an earlier draw is left on the window (#553).
 ---@type table<string, FontString>
@@ -25,7 +25,7 @@ local emptyText
 local function Name(itemID)
 	local name = C_Item.GetItemNameByID(itemID)
 	if not name then
-		C_Item.RequestLoadItemDataByID(itemID)
+		ns.RequestItemData(itemID)
 		return string.format(L["item %d"], itemID)
 	end
 	return name
@@ -36,6 +36,7 @@ local function Copy(text)
 		copyWindow = CreateFrame("Frame", addonName .. "ShoppingCopy", UIParent, "PortraitFrameTemplate")
 		table.insert(UISpecialFrames, addonName .. "ShoppingCopy")
 		copyWindow:SetSize(460, 380)
+		copyWindow:SetScale(ns.db.windowScale / 100)
 		copyWindow:SetFrameStrata("DIALOG")
 		copyWindow:SetToplevel(true)
 		copyWindow:SetClampedToScreen(true)
@@ -168,13 +169,21 @@ local function Refresh()
 	end
 	summary:SetText(summaryText)
 	local top, any, total, unpriced, drawn = -10, false, 0, 0, 0
+	for index, list in ipairs(lists) do
+		local note = Note("supply" .. index)
+		note:ClearAllPoints()
+		note:SetPoint("TOPLEFT", 8, top)
+		note:SetText(list.profession .. ": " .. ns.SupplySummaryText(list.supplySummary))
+		note:Show()
+		top = top - note:GetStringHeight() - 12
+	end
 	local headings =
 		{ gather = L["Gather"], vendor = L["Vendor"], auction = L["Auction house"], unknown = L["Unknown"] }
 	for _, source in ipairs(ns.Model.SHOPPING_SOURCES) do
 		local entries = {}
 		for _, list in ipairs(lists) do
 			for _, row in ipairs(list.items) do
-				if row.source == source and row.missing > 0 then
+				if row.source == source and row.missing and row.missing > 0 then
 					entries[#entries + 1] = { list = list, row = row }
 				end
 			end
@@ -190,18 +199,21 @@ local function Refresh()
 			if source == "auction" then
 				local names, seen = {}, {}
 				for _, entry in ipairs(entries) do
-					local name = ns.AuctionListName(entry.list.profession)
+					local name = ns.KeptAuctionList(entry.list.skillLine, entry.list.profession)
 					if name and not seen[name] then
 						seen[name] = true
 						names[#names + 1] = name
 					end
 				end
 				local note = Note(source)
+				local text = ns.AuctionListNote(names)
 				note:ClearAllPoints()
 				note:SetPoint("TOPLEFT", 8, top)
-				note:SetText(ns.AuctionListNote(names))
-				note:Show()
-				top = top - 46
+				note:SetText(text or "")
+				note:SetShown(text ~= nil)
+				if text then
+					top = top - 46
+				end
 			end
 			for _, entry in ipairs(entries) do
 				drawn = drawn + 1
@@ -248,14 +260,17 @@ local function Refresh()
 	if not any then
 		if not emptyText then
 			emptyText = body:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-			emptyText:SetPoint("CENTER")
 		end
+		emptyText:ClearAllPoints()
+		emptyText:SetPoint("TOPLEFT", 8, top)
 		emptyText:SetText(#lists == 0 and L["No tracked profession"] or L["Nothing to buy"])
 		emptyText:Show()
+		top = top - emptyText:GetStringHeight()
 	elseif emptyText then
 		emptyText:Hide()
 	end
 	body:SetHeight(math.max(1, -top + 20))
+	spares:SetText(#lists > 0 and ns.RouteSparesNote() or "")
 	footer:SetText(
 		L["Total for priced items: "]
 			.. ns.FormatNet(ns.Model.RoundMoney(total), false)
@@ -270,6 +285,7 @@ local function Create()
 	frame = CreateFrame("Frame", addonName .. "ShoppingList", UIParent, "PortraitFrameTemplate")
 	table.insert(UISpecialFrames, addonName .. "ShoppingList")
 	frame:SetSize(620, 500)
+	frame:SetScale(ns.db.windowScale / 100)
 	frame:SetPoint("CENTER")
 	frame:SetFrameStrata("DIALOG")
 	frame:SetToplevel(true)
@@ -289,8 +305,14 @@ local function Create()
 	summary:SetPoint("RIGHT", -16, 0)
 	summary:SetJustifyH("LEFT")
 	summary:SetHeight(28)
+	spares = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	spares:SetPoint("TOPLEFT", 82, -64)
+	spares:SetPoint("RIGHT", -16, 0)
+	spares:SetJustifyH("LEFT")
+	spares:SetWordWrap(true)
+	spares:SetHeight(28)
 	local inset = CreateFrame("Frame", nil, frame, "InsetFrameTemplate")
-	inset:SetPoint("TOPLEFT", 10, -70)
+	inset:SetPoint("TOPLEFT", 10, -94)
 	inset:SetPoint("BOTTOMRIGHT", -10, 48)
 	scroll = CreateFrame("ScrollFrame", nil, inset, "ScrollFrameTemplate")
 	scroll:SetPoint("TOPLEFT", 8, -8)
@@ -305,6 +327,7 @@ local function Create()
 	footer:SetHeight(30)
 	footer:SetWordWrap(true)
 	local copy = CreateFrame("Button", nil, frame, "SharedButtonSmallTemplate")
+	copy:SetScript("OnLeave", nil)
 	copy:SetSize(110, 24)
 	copy:SetPoint("BOTTOMLEFT", 16, 14)
 	copy:SetText(L["Copy list"])
@@ -322,30 +345,20 @@ local function Create()
 	end)
 	trip:SetScript("OnEnter", function(self)
 		if not self:IsEnabled() then
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip_SetTitle(GameTooltip, L["A buy trip needs Shortest Path Forever."])
-			GameTooltip:Show()
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+			GameTooltip_SetTitle(tooltip, L["A buy trip needs Shortest Path Forever."])
+			tooltip:Show()
 		end
 	end)
-	trip:SetScript("OnLeave", GameTooltip_Hide)
+	trip:SetScript("OnLeave", ns.HideOwnedTooltip)
 	frame:SetScript("OnShow", Refresh)
 	frame:Hide()
 	return frame
 end
 
-local ready, enteredWorld, variablesLoaded, pendingOpen, pendingScope = false, false, false, false, nil
-local events = CreateFrame("Frame")
-events:RegisterEvent("PLAYER_ENTERING_WORLD")
-events:RegisterEvent("VARIABLES_LOADED")
-events:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_ENTERING_WORLD" then
-		enteredWorld = true
-	else
-		variablesLoaded = true
-	end
-	if not (enteredWorld and variablesLoaded) or ready then
-		return
-	end
+local ready, pendingOpen, pendingScope = false, false, nil
+-- Waits only for the events still to come: a packaged ForeverCore runs these files at login or later (#911).
+ns.AfterEvents(function()
 	ready = true
 	C_Timer.After(0, function()
 		Create()
@@ -356,7 +369,7 @@ events:SetScript("OnEvent", function(_, event)
 			pendingOpen, pendingScope = false, nil
 		end
 	end)
-end)
+end, "PLAYER_ENTERING_WORLD", "VARIABLES_LOADED")
 
 ---@param skillLine integer? show only this profession's plan; nil shows every tracked plan
 function ns.OpenShoppingList(skillLine)
@@ -370,3 +383,14 @@ function ns.OpenShoppingList(skillLine)
 	Refresh()
 end
 ns.WhenStale("shoppingList", Refresh)
+ns.WhenStaleObserver("windowScale", function()
+	local scale = ns.db.windowScale / 100
+	if frame and frame:GetScale() ~= scale then
+		frame:SetScale(scale)
+	end
+	if copyWindow and copyWindow:GetScale() ~= scale then
+		copyWindow:SetScale(scale)
+	end
+end)
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

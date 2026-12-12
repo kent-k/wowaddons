@@ -7,9 +7,8 @@
 ## X-Usage-4: 가격은 경매장 검색을 하거나 Auctionator 가 있어야 나옵니다. 약초·광석 툴팁의 필요 숙련도는 한국어 게임에서 안 나올 수 있음
 ## X-Usage-5: /skillup — 설정. 남이 만든 애드온입니다 (cjber, GPLv3). 한국어 지원
 ## X-Since: 0.9.26
-## X-Vendor: cjber/skillup-forever v1.9.5 (GPL-3.0) — tools/vendor/vendor.py
-## Dependencies: ForeverCore
-## X-Forever-Core: v1.9.0
+## X-Vendor: cjber/skillup-forever v1.22.3 (GPL-3.0) — tools/vendor/vendor.py
+## X-Forever-Core: v1.18.9
 ## Notes-deDE: Benötigte Fertigkeit, Farbschwellen und Chance auf Fertigkeitspunkt für jedes Rezept im Berufsfenster.
 ## Notes-esES: Habilidad requerida, umbrales de color y probabilidad de subida para cada receta en la ventana de profesiones.
 ## Notes-esMX: Habilidad requerida, umbrales de color y probabilidad de subida para cada receta en la ventana de profesiones.
@@ -20,19 +19,61 @@
 ## Notes-zhCN: 在专业窗口中为每个配方显示所需技能、颜色分界点和技能提升几率。
 ## Notes-zhTW: 在專業技能視窗中為每個配方顯示所需技能、顏色分界點和技能提升機率。
 ## Author: cjber
-## Version: 1.9.5
+## Version: 1.22.3
 ## Category: Professions
 ## X-License: GPL-3.0-or-later
 ## X-Website: https://github.com/cjber/skillup-forever
 ## X-Donate: https://github.com/sponsors/cjber
 ## X-Curse-Project-ID: 1705762
-## X-Wago-ID: aNerqn62
 ## SavedVariables: SkillUpForeverDB
-## OptionalDeps: Auctionator, TradeSkillMaster, TomTom, Syndicator, ShortestPathForever, QuestieDB, Questie, AtlasLootClassic
+## X-Forever-Core-Embed: 1
+## OptionalDeps: Auctionator, TradeSkillMaster, AuctionDB, NaowhForever, NaowhForever_QoL, ForeverLedger, TomTom, Syndicator, ShortestPathForever, QuestieDB, Questie, AtlasLootClassic, ForeverCore
 ## IconTexture: Interface\AddOns\SkillUpForever\media\Icon
 ## X-Forever-Icon: Interface\Icons\INV_Scroll_03
 ## AddonCompartmentFunc: SkillUpForever_OnAddonCompartmentClick
 
+Libs\ForeverCore\Core\Loader.lua
+Libs\ForeverCore\Begin.lua
+Libs\ForeverCore\Core.lua
+Libs\ForeverCore\Locales\enUS.lua
+Libs\ForeverCore\Locales\deDE.lua
+Libs\ForeverCore\Locales\esES.lua
+Libs\ForeverCore\Locales\esMX.lua
+Libs\ForeverCore\Locales\frFR.lua
+Libs\ForeverCore\Locales\koKR.lua
+Libs\ForeverCore\Locales\ptBR.lua
+Libs\ForeverCore\Locales\ruRU.lua
+Libs\ForeverCore\Locales\zhCN.lua
+Libs\ForeverCore\Locales\zhTW.lua
+Libs\ForeverCore\Data\Credits.lua
+Libs\ForeverCore\Core\SafeCall.lua
+Libs\ForeverCore\Core\Open.lua
+Libs\ForeverCore\Core\OpenMap.lua
+Libs\ForeverCore\Core\OpenSettings.lua
+Libs\ForeverCore\Core\Log.lua
+Libs\ForeverCore\Core\Capture.lua
+Libs\ForeverCore\Core\Performance.lua
+Libs\ForeverCore\Core\Text.lua
+Libs\ForeverCore\Core\Character.lua
+Libs\ForeverCore\UI\Art.lua
+Libs\ForeverCore\UI\Report.lua
+Libs\ForeverCore\UI\Credits.lua
+Libs\ForeverCore\UI\SettingsPage.lua
+Libs\ForeverCore\UI\SettingsSections.lua
+Libs\ForeverCore\UI\TrackerLock.lua
+Libs\ForeverCore\UI\TrackerOrder.lua
+Libs\ForeverCore\UI\ContextMenu.lua
+Libs\ForeverCore\UI\TrackerHost.lua
+Libs\ForeverCore\UI\TrackerSection.xml
+Libs\ForeverCore\UI\TrackerSection.lua
+Libs\ForeverCore\UI\MapCanvas.lua
+Libs\ForeverCore\Core\APIKit.lua
+Libs\ForeverCore\Core\API.lua
+Libs\ForeverCore\UI\QuestLogTabs.lua
+Libs\ForeverCore\UI\ProfessionTabs.lua
+Libs\ForeverCore\Expose.lua
+Libs\ForeverCore\End.lua
+ForeverCoreHost.lua
 Core\ForeverRequire.lua
 Core\Require.lua
 Locales\enUS.lua
@@ -52,6 +93,8 @@ Data\Trainer.lua
 Data\Sources.lua
 Data\Credits.lua
 Core\Model.lua
+Core\Demand.lua
+Core\Dyadic.lua
 Core\Changes.lua
 Core\Live.lua
 Core\Plan.lua
@@ -62,11 +105,13 @@ Core\Stats.lua
 Integrations\Questie.lua
 Integrations\AtlasLoot.lua
 Integrations\Catalogue.lua
+Integrations\MerchantOffers.lua
 Integrations\Prices.lua
 UI\Art.lua
 UI\Settings.lua
 UI\Tooltip.lua
 UI\DetailsBar.lua
+UI\RecipePreview.lua
 UI\RecipeList.lua
 Integrations\Sources.lua
 UI\List.lua
@@ -78,7 +123,12 @@ UI\Buffs.lua
 UI\Shopping.xml
 UI\Shopping.lua
 UI\ShoppingList.lua
+Core\RecipeEvidence.lua
+Core\RouteDemand.lua
+Core\SupplySources.lua
 UI\AuctionSearch.lua
 Integrations\Trainer.lua
 Core\API.lua
 Core\Report.lua
+ForeverCoreRun.lua
+ForeverCoreReady.lua

@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -302,7 +302,8 @@ end
 -- The newest craftable items for the character's level and class, one list a slot, newest first.
 -- The item's slot and type come from `facts`, its recipe and profession from `recipes`, and the
 -- skill it needs from `query.skill`. With `query.showAll` off, only rows the character can make now
--- are kept: a known recipe, or one the character's own skill already reaches.
+-- are kept: a known recipe, or one the character's own skill already reaches. With
+-- `query.ownProfessionsOnly` on, only recipes of professions the character has are kept.
 ---@param recipes table<integer, SkillUpRecipe>
 ---@param facts table<integer, number[]>
 ---@param query SkillUpGearQuery
@@ -314,22 +315,24 @@ function Gear.List(recipes, facts, query)
 		local itemID = output and output.itemID or nil
 		local info = itemID and facts[itemID] or nil
 		local group = info and GROUP_OF[info[SLOT]] or nil
+		local profession = query.professions[recipe.skillLine]
 		if
 			itemID
 			and info
 			and group
 			and info[CONSUMED] == 0
 			and info[LEVEL] <= query.level
+			and (not query.ownProfessionsOnly or profession ~= nil)
 			and Usable(info, query.level, query.classID, query)
 		then
 			local learned = query.learned(recipeID) == true
-			local profession = query.professions[recipe.skillLine]
 			local skill = query.skill(recipeID)
 			local state
 			if learned then
 				state = "known"
-			elseif not profession or not skill then
-				-- Without a requirement the recipe cannot be called craftable, so it counts as another's.
+			elseif not profession or not skill or query.locked(recipeID) then
+				-- Without a requirement, or under a specialisation the character lacks, the recipe cannot be
+				-- called craftable, so it counts as another's.
 				state = "other"
 			elseif profession.skill >= skill then
 				state = "trainable"
@@ -405,7 +408,9 @@ function ns.CraftedGear(level, classID)
 		level = level,
 		classID = classID,
 		showAll = ns.ShowAllGear(),
+		ownProfessionsOnly = ns.db.ownProfessionsOnly == true,
 		learned = ns.IsLearned,
+		locked = ns.SpecialisationLocked,
 		professions = professions,
 		weaponSkills = Gear.WeaponSkills(),
 		name = function(itemID)
@@ -415,3 +420,5 @@ function ns.CraftedGear(level, classID)
 		professionName = Gear.ProfessionName,
 	})
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

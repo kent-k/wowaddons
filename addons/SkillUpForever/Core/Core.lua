@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local addonName, ns = ...
 local L = ns.L
 
@@ -26,6 +26,8 @@ end
 
 ---@type SkillUpDefaults
 local DEFAULTS = {
+	includeWorkingOvertime = false, -- how the server applies the talent's bonus is not confirmed (#741)
+	workingOvertimeOffSeen = false, -- the estimate's off default has reached this player once (#741)
 	showRowText = true,
 	showUnlearned = false, -- also list recipes this character has not learned, greyed, with where they are learned
 	buffsOnly = false, -- list only recipes whose product is a buff this character's level can use
@@ -33,32 +35,43 @@ local DEFAULTS = {
 	showTooltip = true,
 	recipeTooltip = "window", -- where the recipe tooltip goes: beside the Professions window, at the cursor, by the row
 	detailsBar = true, -- the recipe tooltip's skill bar under the selected recipe, on the crafting page itself
-	showCost = true,
-	rowCost = "skillup", -- what a recipe row's money is: "skillup" (cost per skill-up) or "craft" (net per craft)
+	showRowPrices = true,
+	rowCost = "skillup", -- "skillup" (cost per skill-up) or "craft" (net per craft)
+	priceSource = "auctionator", -- the auction addon whose price wins when both are installed; the other fills gaps
 	craftValue = "vendor",
-	valueGathered = false, -- a reagent you gather costs what it would sell for, not nothing
+	valueGathered = true, -- a reagent you gather costs what it would sell for, not nothing
+	gatheredValueSeen = false, -- the sale-value default has reached this player once (#807)
 	auctionOnly = false, -- a self-supplied reagent costs a market price, and is unpriced when none is known
+	restockCost = 0, -- copper for one trip to buy more after a route leg falls short; 0 never counts a trip
 	sortMode = "blizzard",
+	unlearnedSortMode = "skill",
 	showTrainer = true,
 	showRouteTab = true,
+	showProfessionTabs = true,
 	showTracker = true,
+	windowScale = 100,
 	showGearTab = false,
+	ownProfessionsOnly = false, -- the crafted gear tab lists only items this character's professions make
 	showBuffsTab = true,
 	lastSkillUpPage = {}, -- ["Name-Realm"] = "route" | "gear" | "buffs": the SkillUp page the side tab reopens
 	buffProfession = {}, -- ["Name-Realm"] = skill line: the profession the Buffs page shows
 	onlyBuffsForLevel = {}, -- ["Name-Realm"] = true: the buffs page hides buffs this character's level cannot use
-	merchantButton = true, -- the merchant window's "Reagents still needed" button
+	merchantButton = true, -- the merchant window's Reagents tab
+	auctionShoppingLists = true,
 	auctionSearch = true, -- the Professions window's reagent search while the auction house is open
-	reagentTooltip = "route",
+	reagentTooltip = "off", -- reagent lines on item tooltips cost frame rate on every hover (#811)
+	craftedItemTooltip = false,
+	showTooltipRoute = true,
 	gatherTooltip = true, -- a herb or ore node's and a skinnable corpse's required skill, coloured at yours
+	reagentTooltipOffSeen = false, -- the off-by-default reagent tooltip has reached this player once (#811)
 	collectModes = {}, -- ["Name-Realm"] = "gather" | "auction": where a gatherable comes from; auction by default
 	showAllGear = {}, -- ["Name-Realm"] = true: the crafted gear view shows gear this character cannot make yet
 	pinnedRecipes = {}, -- ["Name-Realm"] = { [recipeID] = priority }: most recently pinned wins
 	skippedRecipes = {}, -- ["Name-Realm"] = { [recipeID] = true }: "Not this recipe", left out of every route
-	whatsNew = true,
-	suggestFamily = true, -- the quiet lines about my other Forever addons, where one would help (ForeverCore.Family)
+	whatsNew = false,
 	lastVersion = "", -- the version that last ran; "" before the first
 	vendor = {}, -- [itemID] = copper per unit, observed at merchants
+	merchantEvidence = {}, -- [npcID][itemID] = dated price and current stock observations, never historical maxima
 	-- [itemID] = { [npcID] = count or false }: the most a vendor was seen selling at a time, false for unlimited
 	stock = {},
 	-- [npcID] = { name, side, map, x, y, build, items = { [itemID] = true } }: vendors seen selling a reagent or scroll
@@ -71,7 +84,7 @@ local DEFAULTS = {
 	observedRecipes = {}, -- ["Name-Realm"] = { ids = { [recipeID] = true }, eventUnix = latest observation }
 	professionIDs = {}, -- [localized profession name] = skill line, seen with the profession open
 	trackedProfessions = {}, -- [profession skill line] = true tracked, false stopped by hand, nil undecided
-	trainer = {}, -- [skill line] = { [recipeID] = { fee, required base skill } }, recorded at trainers
+	trainer = {}, -- [skill line] = { [recipeID] = { fee, required base skill, shown skill, level, side = side } }
 	trainerRanks = {}, -- [skill line] = { [cap] = fee }: what a trainer charges for the rank ending at that cap
 }
 
@@ -82,11 +95,24 @@ ns.SORT_OPTIONS = {
 	{ "newest", L["Newest recipes first"] },
 	{ "chance", L["Skill-up chance"] },
 	{ "cost", L["Cheapest skill-up"] },
+	{ "profit", L["Highest craft profit"] },
+}
+ns.UNLEARNED_SORT_OPTIONS = {
+	{ "skill", L["Skill range start"] },
+	{ "newest", L["Newest recipes first"] },
+}
+ns.PRICE_SOURCE_OPTIONS = {
+	{ "auctionator", L["Auctionator"] },
+	{ "tsm", L["TradeSkillMaster"] },
+	{ "ahdb", L["AHDB"] },
+	{ "naowh", L["Naowh Forever"] },
+	{ "foreverledger", L["Forever Ledger"] },
 }
 ns.CRAFT_VALUE_OPTIONS = {
 	{ "none", L["Don't count it"] },
 	{ "vendor", L["Vendor sell price"] },
 	{ "auction", L["Auction price if higher"] },
+	{ "sale", L["Region sale average if higher"] },
 }
 -- Beside the window by default: next to the recipe row, the tooltip covered the reagents (#163).
 ns.RECIPE_TOOLTIP_OPTIONS = {
@@ -101,7 +127,7 @@ ns.ROW_COST_OPTIONS = {
 }
 ns.REAGENT_TOOLTIP_OPTIONS = {
 	{ "off", OFF },
-	{ "route", L["Tracked routes (Shift for all)"] },
+	{ "route", L["Recipes on Shift"] },
 	{ "full", L["Every recipe that uses it"] },
 }
 ns.TITLE = "SkillUp Forever"
@@ -109,8 +135,8 @@ ns.TITLE = "SkillUp Forever"
 -- core sync's maintenance entry has no headline, so these stay on the release before it, and an update to a
 -- maintenance version says nothing new but still remembers the version. Rewrite both lines for each release that has
 -- a headline (tests/core_spec.lua checks them against CHANGELOG.md).
-ns.WHATS_NEW_VERSION = "1.9.5"
-ns.WHATS_NEW = L["The skill band clears the recipe icon and the Reagents header."]
+ns.WHATS_NEW_VERSION = "1.22.3"
+ns.WHATS_NEW = L["The reagent search stays out of a linked profession window."]
 
 -- Classic difficulty colours, matching the retail recipe list's own palette.
 ns.COLORS = {
@@ -188,18 +214,62 @@ local function LoadDB()
 		loaded.reagentTooltip = "off"
 	end
 	loaded.showReagentTooltip = nil
+	-- The minimap button is gone; its saved choices are dead keys.
+	loaded.minimapButtonHidden, loaded.minimapButtonAngle = nil, nil
+	-- Keep the old row-money hide choice separate from how prices are calculated.
+	if loaded.rowCost == "off" then
+		loaded.showRowPrices, loaded.rowCost = false, "skillup"
+	end
 	-- Auction prices come from Auctionator now; drop what SkillUp's own scanner saved.
 	loaded.priceDays, loaded.latestPrice = nil, nil
 	loaded.scanAuctions, loaded.tracked, loaded.auctions, loaded.gatherFree = nil, nil, nil, nil
-	-- Suggest companion addons became the shared Suggest my other Forever addons: turned off, it stays off.
-	if loaded.companionHints == false and loaded.suggestFamily == nil then
-		loaded.suggestFamily = false
+	-- The family hints and their page left ForeverCore 1.15: drop what they saved.
+	loaded.companionHints, loaded.suggestFamily, loaded.familyDismissed, loaded.familyLinks = nil, nil, nil, nil
+	-- Carry forward off choices before filling defaults, then consume the old switches.
+	if loaded.showTooltips == false then
+		loaded.showTooltip, loaded.reagentTooltip = false, "off"
+		loaded.showTooltipRoute, loaded.gatherTooltip = false, false
 	end
-	loaded.companionHints = nil
+	if loaded.showCost == false then
+		loaded.showRowPrices = false
+	end
+	loaded.showTooltips, loaded.showCost = nil, nil
+	loaded.showSupplyTab = nil -- the supply tab was removed
+	if loaded.showProfessionTabs == false then
+		loaded.showRouteTab, loaded.showGearTab, loaded.showBuffsTab = false, false, false
+		loaded.showProfessionTabs = true
+	end
+	-- Every player before 1.14 had valueGathered = false saved without choosing it, because the defaults below are
+	-- written into the saved table, so the sale-value default reaches each of them once. A choice made after this
+	-- one reset sticks (#807).
+	if loaded.gatheredValueSeen ~= true then
+		loaded.valueGathered = true
+		loaded.gatheredValueSeen = true
+	end
+	-- Reagent lines on item tooltips were on for everyone and saved that way without a choice, and players named
+	-- them in frame rate reports, so they start off once for every player. Turning them back on sticks (#811).
+	if loaded.reagentTooltipOffSeen ~= true then
+		loaded.reagentTooltip = "off"
+		loaded.reagentTooltipOffSeen = true
+	end
+	-- The Working Overtime estimate was saved on for everyone without a choice, and it is fitted from one
+	-- character's rank-5 log while the lower ranks are extrapolated, so it goes off once for every player. A saved
+	-- off stays off, and turning it back on afterwards sticks (#741).
+	if loaded.workingOvertimeOffSeen ~= true then
+		loaded.includeWorkingOvertime = false
+		loaded.workingOvertimeOffSeen = true
+	end
+	-- Before shopping lists had their own setting, turning Search off also stopped route lists.
+	if loaded.auctionShoppingLists == nil and loaded.auctionSearch == false then
+		loaded.auctionShoppingLists = false
+	end
 	for key, value in pairs(DEFAULTS) do
 		if type(loaded[key]) ~= type(value) then
 			loaded[key] = type(value) == "table" and {} or value
 		end
+	end
+	if not (loaded.windowScale >= 80 and loaded.windowScale <= 150) then
+		loaded.windowScale = DEFAULTS.windowScale
 	end
 	-- A vendor saved before builds were recorded is stamped with the build that upgrades it, so it is
 	-- used for two more builds and then stops being named.
@@ -227,10 +297,13 @@ local function LoadDB()
 	end
 	-- A choice the menu no longer offers (or a typo) goes back to its default.
 	for key, options in pairs({
+		priceSource = ns.PRICE_SOURCE_OPTIONS,
 		craftValue = ns.CRAFT_VALUE_OPTIONS,
 		sortMode = ns.SORT_OPTIONS,
+		unlearnedSortMode = ns.UNLEARNED_SORT_OPTIONS,
 		reagentTooltip = ns.REAGENT_TOOLTIP_OPTIONS,
 		recipeTooltip = ns.RECIPE_TOOLTIP_OPTIONS,
+		rowCost = ns.ROW_COST_OPTIONS,
 	}) do
 		local valid = false
 		for _, option in ipairs(options) do
@@ -240,9 +313,8 @@ local function LoadDB()
 			loaded[key] = DEFAULTS[key]
 		end
 	end
-	-- Earlier versions saved a trainer row that showed no skill requirement as needing 0, which planned
-	-- learning it at once; the bundled requirement stands in for those. A shown requirement that is no
-	-- skill is forgotten, so /skillup trainers never reports it.
+	-- Discard invalid trainer rows and shown skills, including old zero requirements that planned
+	-- learning at once. When the window showed no skill, use the current bundled requirement and keep the fee and level.
 	for skillLine, recipes in pairs(loaded.trainer) do
 		if type(skillLine) ~= "number" or type(recipes) ~= "table" then
 			loaded.trainer[skillLine] = nil
@@ -250,8 +322,12 @@ local function LoadDB()
 			for recipeID, seen in pairs(recipes) do
 				if type(recipeID) ~= "number" or type(seen) ~= "table" or type(seen[2]) ~= "number" or seen[2] <= 0 then
 					recipes[recipeID] = nil
-				elseif seen[3] ~= nil and (type(seen[3]) ~= "number" or seen[3] <= 0) then
+				elseif type(seen[3]) ~= "number" or seen[3] <= 0 then
 					seen[3] = nil
+					local bundled = ns.TrainerFees[recipeID]
+					if bundled then
+						seen[2] = bundled[2]
+					end
 				end
 			end
 		end
@@ -299,12 +375,14 @@ local function LoadDB()
 	ns.db = loaded
 end
 
--- Working Overtime, the Legacy professions tree's node 110290 (talent 1225451): each point spent gives 4
--- percentage points to every tradeskill skill-up chance, up to 20 at its 5.
+-- Working Overtime, Legacy node 110290 (talent 1225451): the client data gives 4 per rank (curve 97508). A log of
+-- 408 rank-5 crafts fits the server multiplying a yellow or green chance by 1.2 rather than adding 20 points
+-- (#741); the lower ranks are extrapolated. The optional estimate, off by default, applies 1.04 per detected rank
+-- multiplicatively.
 local WORKING_OVERTIME_NODE = 110290
 local WORKING_OVERTIME_TREE = 1187
 local WORKING_OVERTIME_MAX_RANKS = 5
-local WORKING_OVERTIME_PER_POINT = 0.04
+local WORKING_OVERTIME_PER_RANK = 0.04
 
 -- The points this character has spent in Working Overtime, 0 when the client cannot read the tree. The rank
 -- lives in the Legacy talent config, which is where this client keeps it; there is no spell or aura to read.
@@ -332,13 +410,23 @@ local function WorkingOvertimePoints()
 	return math.min(math.max(rank, 0), maxRanks)
 end
 
--- Puts the talent's bonus in the Model; true when it moved, so its events only refresh on a real change.
+-- Keep the detected rank even when its estimate is excluded; only an applied change invalidates chances.
 ---@return boolean changed
-local function ReadChanceBonus()
+local function ReadChanceEstimate()
+	ns.workingOvertimeRank = WorkingOvertimePoints()
 	if not (ns.Model and ns.Model.SetChanceBonus) then
 		return false
 	end
-	return ns.Model.SetChanceBonus(WorkingOvertimePoints() * WORKING_OVERTIME_PER_POINT)
+	local bonus = ns.db.includeWorkingOvertime and ns.workingOvertimeRank * WORKING_OVERTIME_PER_RANK or 0
+	return ns.Model.SetChanceBonus(bonus)
+end
+
+---@param enabled boolean
+function ns.SetIncludeWorkingOvertime(enabled)
+	ns.db.includeWorkingOvertime = enabled == true
+	if ReadChanceEstimate() then
+		ns.Changed("talents")
+	end
 end
 
 -- One chat line after an update, never on a first install. A dev checkout's version is
@@ -356,11 +444,10 @@ function ns.AnnounceUpdate()
 	end
 end
 
-local loginEvents = CreateFrame("Frame")
-loginEvents:RegisterEvent("PLAYER_LOGIN")
-loginEvents:SetScript("OnEvent", function()
+-- Waits only for a login still to come: a packaged ForeverCore runs these files at login or later (#911).
+ns.AfterEvents(function()
 	ns.AnnounceUpdate()
-end)
+end, "PLAYER_LOGIN")
 
 local KNOWN_SKILL_LINES = {}
 for _, skillLine in pairs(ns.ProfessionSkillLines or {}) do
@@ -445,26 +532,18 @@ function ns.PlayerProfessions()
 	return professions
 end
 
--- This character's realm in the client's normalized form (no spaces or hyphens). GetNormalizedRealmName returns nil
--- early in loading, so it falls back to GetRealmName stripped the same way; nil when the client has neither yet.
----@return string?
-function ns.NormalizedRealm()
-	local realm = GetNormalizedRealmName()
-	if not realm or realm == "" then
-		realm = ((GetRealmName() or ""):gsub("[%s%-]", ""))
-	end
-	return realm ~= "" and realm or nil
-end
-
--- This character's key in the account-wide saved variables, "Name-Realm". Nil while the client has no name or realm
--- for it yet: callers then read the defaults and save nothing.
+-- This character's key in the account-wide saved variables: ForeverCore's, "Name-Realm" on a named realm and
+-- "Name Surname-<server>" on a Forever realm, which has no realm name. Nil while the client has no name or GUID for
+-- it yet: callers then read the defaults and save nothing. Kept per player GUID: hot lookups (IsLearned, the cached
+-- route) ask on every call, and the core builds the key afresh each time.
+local keyGUID, characterKey
 ---@return string?
 function ns.CharacterKey()
-	local name, realm = UnitName("player"), ns.NormalizedRealm()
-	if not name or name == "" or not realm then
-		return nil
+	local guid = UnitGUID("player")
+	if guid ~= keyGUID or not characterKey then
+		keyGUID, characterKey = guid, ForeverCore.CharacterKey()
 	end
-	return name .. "-" .. realm
+	return characterKey
 end
 
 -- The client's own build number, nil when it doesn't report one.
@@ -794,10 +873,12 @@ function ns.Describe(recipeInfo, ctx)
 	}
 end
 
--- The compact "skill · chance · cost" text of a recipe row or trainer service.
+-- The compact "skill · chance · cost" text of a recipe row or trainer service. The separator is the locale's, as
+-- for Detail (#692).
 ---@param d SkillUpDescription
+---@param chanceOnly? boolean
 ---@return string
-function ns.FormatRow(d)
+function ns.FormatRow(d, chanceOnly)
 	if not d.thresholds then
 		return "?"
 	end
@@ -805,17 +886,22 @@ function ns.FormatRow(d)
 	if not d.chance then
 		return tostring(d.thresholds[1])
 	end
+	local chance = string.format("%d%%", math.floor(d.chance * 100 + 0.5))
+	if chanceOnly then
+		return chance
+	end
 	local parts = {}
 	if ns.db.showSkill then
 		parts[#parts + 1] = tostring(d.thresholds[1])
 	end
-	parts[#parts + 1] = string.format("%d%%", math.floor(d.chance * 100 + 0.5))
+	parts[#parts + 1] = chance
 	-- A negative amount is a profit, a positive one a cost.
-	local amount = ns.db.rowCost == "craft" and d.net or d.perSkillUp
-	if ns.db.showCost and amount then
+	local mode = ns.db.rowCost
+	local amount = mode == "craft" and d.net or mode == "skillup" and d.perSkillUp or nil
+	if ns.db.showRowPrices and amount then
 		parts[#parts + 1] = ns.FormatSigned(ns.Model.RoundMoney(math.abs(amount)), amount < 0)
 	end
-	return table.concat(parts, " · ")
+	return table.concat(parts, L[" · "])
 end
 
 ---@param d SkillUpDescription
@@ -924,7 +1010,7 @@ local function Unskip(argument)
 end
 
 -- /skillup export trainers (#124): the requirements this character's trainers actually showed, as a table for
--- tools/gen_trainer.py's SEEN_REQUIREMENTS, so a value no bundled rule guessed right can be fixed for everyone.
+-- tools/gen_trainer.py's TRAINER_REQUIREMENTS, so a value no bundled rule guessed right can be fixed for everyone.
 -- Trainers are the only export, so /skillup export does the same as /skillup export trainers. The copy window
 -- when it can open, the same lines in chat when it cannot: nothing is written, nothing prints on login, nothing
 -- waits on an event, and there is no protected call in it.
@@ -1041,7 +1127,7 @@ end
 -- Blizzard_Professions may already be loaded (another addon opened it), in which
 -- case the continuation runs at once, so register it only after our own files
 -- and SavedVariables are in place.
-EventUtil.ContinueOnAddOnLoaded(addonName, function()
+ns.OnFilesLoaded(function()
 	-- /reload doesn't re-read the .toc, so files added by an update stay unloaded.
 	if
 		not (
@@ -1065,13 +1151,16 @@ EventUtil.ContinueOnAddOnLoaded(addonName, function()
 	-- The saved journal and log are core's now, under the same table: what SafeCall recorded before this line (the
 	-- client's own early errors) arrives with it, and a /reload keeps it.
 	ns.core.Attach(SkillUpForeverDB)
+	-- /skillup opens these, so they register before any step below can fail on a player's own setup and leave the
+	-- command silent (#866).
+	ns.RegisterSettings()
 	ns.NoteBuild()
-	ReadChanceBonus()
+	ReadChanceEstimate()
 	ns.InitCatalogue()
 	ns.WhenEvent("TRADE_SKILL_LIST_UPDATE", NoteProfessionName)
 	ns.WhenEvent("SKILL_LINES_CHANGED", ForgetDroppedProfessions)
 	local function TalentChanged()
-		if ReadChanceBonus() then
+		if ReadChanceEstimate() then
 			return "talents"
 		end
 	end
@@ -1080,9 +1169,11 @@ EventUtil.ContinueOnAddOnLoaded(addonName, function()
 	ns.WhenEvent("TRAIT_NODE_CHANGED", TalentChanged)
 	ns.InitLive()
 	ns.InitPrices()
-	ns.RegisterSettings()
 	ns.AttachItemTooltips()
 	ns.InitShopping()
+	ns.InitRecipeList()
 	EventUtil.ContinueOnAddOnLoaded("Blizzard_Professions", ns.AttachRecipeList)
 	EventUtil.ContinueOnAddOnLoaded("Blizzard_TrainerUI", ns.AttachTrainer)
 end)
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

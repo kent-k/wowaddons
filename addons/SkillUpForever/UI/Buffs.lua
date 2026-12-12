@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -301,7 +301,7 @@ local function LearnLine(item, profession)
 	for _, reagent in ipairs(ns.Reagents(item.recipeID) or {}) do
 		local name = C_Item.GetItemNameByID(reagent.itemID)
 		if not name then
-			C_Item.RequestLoadItemDataByID(reagent.itemID)
+			ns.RequestItemData(reagent.itemID)
 			name = string.format(L["item %d"], reagent.itemID)
 		end
 		reagents[#reagents + 1] = name
@@ -426,12 +426,12 @@ local function Node(row, index)
 	node.Select:SetAllPoints()
 	node:SetScript("OnEnter", function(self)
 		if self.item then
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			Parts.ItemTooltip(self.item, professions)(GameTooltip)
-			GameTooltip:Show()
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_RIGHT")
+			Parts.ItemTooltip(self.item, professions)(tooltip)
+			tooltip:Show()
 		end
 	end)
-	node:SetScript("OnLeave", GameTooltip_Hide)
+	node:SetScript("OnLeave", ns.HideOwnedTooltip)
 	node:SetScript("OnClick", function(self)
 		if self.item then
 			selectedItemID = self.item.itemID
@@ -622,12 +622,12 @@ local function CreateHorizontalBar(inset)
 		SetOffset((percentage or 0) * math.max(contentWidth - viewWidth, 0), true)
 	end, bar)
 	bar:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip_SetTitle(GameTooltip, L["Timeline"])
-		GameTooltip_AddNormalLine(GameTooltip, L["Shift + wheel, or drag, scrolls the timeline sideways."])
-		GameTooltip:Show()
+		local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+		GameTooltip_SetTitle(tooltip, L["Timeline"])
+		GameTooltip_AddNormalLine(tooltip, L["Shift + wheel, or drag, scrolls the timeline sideways."])
+		tooltip:Show()
 	end)
-	bar:SetScript("OnLeave", GameTooltip_Hide)
+	bar:SetScript("OnLeave", ns.HideOwnedTooltip)
 	page.HScroll = bar
 end
 
@@ -745,12 +745,12 @@ local function CreateFurniture(inset)
 	detail.Action:SetMotionScriptsWhileDisabled(true)
 	detail.Action:SetScript("OnEnter", function(self)
 		if self.reason then
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip_SetTitle(GameTooltip, self.reason)
-			GameTooltip:Show()
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+			GameTooltip_SetTitle(tooltip, self.reason)
+			tooltip:Show()
 		end
 	end)
-	detail.Action:SetScript("OnLeave", GameTooltip_Hide)
+	detail.Action:SetScript("OnLeave", ns.HideOwnedTooltip)
 	detail.Name:SetPoint("RIGHT", detail.Action, "LEFT", -8, 0)
 
 	local body = CreateFrame("Frame", nil, detail)
@@ -770,6 +770,7 @@ local function CreateFurniture(inset)
 	detail.Buff:SetPoint("RIGHT", body, "RIGHT", 0, 0)
 	detail.Buff:SetTextColor(ns.COLORS.green:GetRGB())
 	detail.Learn = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	ns.Pages.ScaleReagentText(detail.Learn)
 	detail.Learn:SetJustifyH("LEFT")
 	detail.Learn:SetPoint("TOPLEFT", detail.Buff, "BOTTOMLEFT", 0, -2)
 	detail.Learn:SetPoint("RIGHT", body, "RIGHT", 0, 0)
@@ -901,6 +902,7 @@ function Render()
 	for _, row in ipairs(rows) do
 		elements[#elements + 1] = { row = row, columns = columns }
 	end
+	---@diagnostic disable-next-line: param-type-mismatch
 	page.Rows:SetDataProvider(CreateDataProvider(elements), ScrollBoxConstants.RetainScrollPosition)
 	PlaceContent()
 	SyncHorizontal()
@@ -927,13 +929,10 @@ local function CreateLevelCheck()
 end
 
 local function CreatePage()
-	page = CreateFrame("Frame", nil, ProfessionsFrame) --[[@as SkillUpBuffsPage]]
-	page:SetAllPoints(ProfessionsFrame.CraftingPage)
-	page:SetFrameLevel(ProfessionsFrame.CraftingPage:GetFrameLevel())
-	-- What's Training? paints its own page at the portrait container's level, over CraftingPage's, and never
-	-- hides it when another tab is chosen. HIGH sits above that page and below dialogs, so this one keeps the
-	-- clicks while both are open.
-	page:SetFrameStrata("HIGH")
+	local parent = ns.Pages.Parent()
+	page = CreateFrame("Frame", nil, parent) --[[@as SkillUpBuffsPage]]
+	page:SetAllPoints(ProfessionsFrame)
+	page:SetFrameLevel(math.max(ProfessionsFrame.CraftingPage:GetFrameLevel(), parent:GetFrameLevel() + 1))
 	page:Hide()
 	local inset = CreateFrame("Frame", nil, page, "InsetFrameTemplate") --[[@as Frame]]
 	page.Inset = inset
@@ -970,7 +969,7 @@ function ns.AttachBuffs()
 		id = "buffs",
 		title = L["Buffs"],
 		setting = function()
-			return ns.db.showBuffsTab
+			return ns.db.showProfessionTabs and ns.db.showBuffsTab
 		end,
 		page = page,
 	})
@@ -980,3 +979,5 @@ function ns.AttachBuffs()
 		end
 	end)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -94,8 +94,8 @@ end
 local function Services()
 	local services = {}
 	for index = 1, GetNumTrainerServices() do
-		local name, kind = GetTrainerServiceInfo(index)
-		services[index] = { name = name, kind = kind, recipeID = TooltipRecipe(index) }
+		local name, kind, _, level = GetTrainerServiceInfo(index)
+		services[index] = { name = name, kind = kind, level = level, recipeID = TooltipRecipe(index) }
 	end
 	return services
 end
@@ -122,13 +122,16 @@ local function BuildState(services)
 	ns.db.trainer[skillLine] = seen
 	-- A row that shows no skill requirement keeps the bundled one: recording 0 would plan to learn it at once.
 	-- The third value is the requirement the trainer showed, kept apart so /skillup trainers can tell the two apart.
+	local side = ns.PlayerSide()
 	for index, service in pairs(services) do
 		if service.recipeID then
-			local _, shown = GetTrainerServiceSkillReq(index)
+			local _, req = GetTrainerServiceSkillReq(index)
+			-- Match LoadDB: no positive skill requirement was observed when the API returns zero.
+			local shown = type(req) == "number" and req > 0 and req or nil
 			local bundled = ns.TrainerFees[service.recipeID]
 			local required = shown or (bundled and bundled[2])
 			if required then
-				seen[service.recipeID] = { GetTrainerServiceCost(index), required, shown }
+				seen[service.recipeID] = { GetTrainerServiceCost(index), required, shown, service.level, side = side }
 			end
 		end
 	end
@@ -206,7 +209,7 @@ local function RecipeName(recipeID)
 end
 
 -- /skillup export trainers (#124): the requirements a trainer has actually shown this character, as a table literal for
--- tools/gen_trainer.py's SEEN_REQUIREMENTS, so a player can paste them into a report and the guess improves for
+-- tools/gen_trainer.py's TRAINER_REQUIREMENTS, so a player can paste them into a report and the guess improves for
 -- everyone. A row that saved only a fee and the bundled requirement has seen nothing; where two skill lines hold
 -- one recipe, the longest requirement wins. Reads ns.db.trainer and formats it: nothing here writes, prints or
 -- waits on the world. The keys are bracketed because Lua has no `key: value` field: that is the form loadstring
@@ -233,7 +236,7 @@ function ns.TrainerExport()
 		return {}
 	end
 	table.sort(recipeIDs)
-	local lines = { "SEEN_REQUIREMENTS = {" }
+	local lines = { "TRAINER_REQUIREMENTS = {" }
 	for _, recipeID in ipairs(recipeIDs) do
 		local entry = longest[recipeID]
 		local profession = entry.skillLine and ns.Gear.ProfessionName(entry.skillLine)
@@ -285,6 +288,7 @@ function ns.TrainerReport()
 			and check.classic
 			and check.bundled
 			and not check.visited
+			and ns.TrainingFor(profession, check.recipeID)
 			and not ns.IsLearned(check.recipeID)
 			and math.min(check.bundled, check.classic) <= profession.base
 			and profession.base < math.max(check.bundled, check.classic)
@@ -340,10 +344,14 @@ end
 -- The row text sits right of it, 8 from the button's right edge, and ends in "..." rather than reach it.
 local REQUIREMENT_LEFT, GAP, RIGHT = 48, 6, 8
 
+-- The overlay belongs to SkillUp and follows the pooled row without writing a field on the client's button.
+---@type table<SkillUpTrainerButton, FontString>
+local rowTexts = setmetatable({}, { __mode = "k" })
+
 ---@param button SkillUpTrainerButton
 ---@param elementData SkillUpTrainerElement
 local function Decorate(button, elementData)
-	local text = button.SkillUpText
+	local text = rowTexts[button]
 	if text then
 		text:Hide()
 	end
@@ -360,7 +368,7 @@ local function Decorate(button, elementData)
 		text:SetPoint("BOTTOMRIGHT", -RIGHT, 6)
 		text:SetJustifyH("RIGHT")
 		text:SetWordWrap(false)
-		button.SkillUpText = text
+		rowTexts[button] = text
 	end
 	local requirement = button.subText
 	local room = button:GetWidth()
@@ -426,3 +434,5 @@ function ns.AttachTrainer()
 	events:RegisterEvent("TRAINER_CLOSED")
 	events:SetScript("OnEvent", RefreshTrainer)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

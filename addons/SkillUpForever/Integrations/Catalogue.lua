@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -22,7 +22,10 @@ ns.Catalogue = C
 
 ---@type (fun(): boolean?)[]
 local queue = {}
-local head, tail, running, dirty = 1, 0, false, false
+-- What the reads since the queue last emptied change: `dirty` what a plan reads, `placed` only where an NPC stands.
+local head, tail, running, dirty, placed = 1, 0, false, false, false
+---@type table<integer, true>
+local pricedVendors = {}
 ---@type string?
 local failure
 
@@ -45,9 +48,14 @@ local function Step()
 		return
 	end
 	queue, head, tail, running = {}, 1, 0, false
-	if dirty then
-		dirty = false
+	local global, vendors, places = dirty, pricedVendors, placed
+	dirty, pricedVendors, placed = false, {}, false
+	if global then
 		ns.Changed("sources")
+	elseif next(vendors) then
+		ns.Changed("sources", nil, vendors)
+	elseif places then
+		ns.Changed("places")
 	end
 end
 
@@ -74,6 +82,9 @@ local professions = {}
 -- [itemID] = false while its vendors are being read, then true.
 ---@type table<integer, boolean>
 local vendorsRead = {}
+-- [trainer set ID] = false while its trainers are being read, then true.
+---@type table<integer, boolean>
+local trainerSetsRead = {}
 -- [itemID] = false while its droppers are being read, then true.
 ---@type table<integer, boolean>
 local dropsRead = {}
@@ -86,6 +97,7 @@ local scanning = false
 -- Everything read so far is dropped and read again: a provider became ready, so a miss may now be a hit.
 local function Reset()
 	items, npcs, quests, professions, vendorsRead, dropsRead, taught, scanning = {}, {}, {}, {}, {}, {}, nil, false
+	trainerSetsRead = {}
 	queue, head, tail = {}, 1, 0
 	if running then
 		dirty = true
@@ -270,29 +282,82 @@ function C.Scrolls(spellID)
 	return itemID and { itemID } or {}
 end
 
--- Where a recipe's scroll comes from, once its profession has been read; nil before then, for a recipe
--- no scroll teaches, and for one neither provider knows.
+-- The source bundled for a recipe's pattern, for a recipe neither provider knows where to buy; nil for a
+-- recipe with no bundled pattern, or one only the other side's vendors sell.
+---@param spellID integer
+---@return SkillUpScrollSource?
+local function BundledRecipe(spellID)
+	local scroll = ns.RecipeScrolls and ns.RecipeScrolls[spellID]
+	local sides = scroll and ns.VendorPatternSides
+	local side = sides and sides[scroll[1]]
+	if side == nil or not ns.SourceFactionUsable(side) then
+		return nil
+	end
+	return {
+		item = scroll[1],
+		skill = scroll[2],
+		vendors = {},
+		quests = {},
+		drops = {},
+		world = false,
+		bundled = true,
+	}
+end
+
+-- Where a recipe's scroll comes from, once its profession has been read; nil while it is still being read, for
+-- a recipe no scroll teaches, and for one neither provider knows. The first ask starts the profession's reading,
+-- so a caller that reads before anything has asked for it gets its answer once the queue has published it.
 ---@param spellID integer
 ---@return SkillUpScrollSource?
 function C.Recipe(spellID)
 	local recipe = ns.RecipeData[spellID]
+	if recipe then
+		C.EnsureProfession(recipe.skillLine)
+	end
 	local snapshot = recipe and professions[recipe.skillLine]
-	return snapshot and snapshot[spellID] or nil
+	return snapshot and (snapshot[spellID] or BundledRecipe(spellID)) or nil
 end
 
--- The trainers of a profession who teach up to `cap`. Which NPC trains what, and how far, is bundled; who
--- they are and where they stand comes from Questie.
+local function Teaching(ranks, cap)
+	for _, rankCap in ipairs(ranks) do
+		if rankCap == cap then
+			return true
+		end
+	end
+	return false
+end
+
+-- The trainers of a profession who teach the rank ending at `cap`, or every one when `cap` is nil. Which NPC
+-- teaches which ranks is bundled; a trainer of a higher rank does not teach a lower one (#1057). Who they are
+-- and where they stand comes from Questie.
 ---@param skillLine integer
----@param cap number
+---@param cap number?
 ---@return integer[]
 function C.Trainers(skillLine, cap)
 	local trainers = {}
 	for _, row in ipairs(ns.ProfessionTrainers[skillLine] or {}) do
-		if row[2] >= cap then
+		if cap == nil or Teaching(row[2], cap) then
 			trainers[#trainers + 1] = row[1]
 		end
 	end
 	return trainers
+end
+
+-- The trainers who teach one recipe, as classic-db's npc_trainer rows say. A trainer teaches only the
+-- recipes it lists, which is not the same as every recipe up to the rank cap it teaches (#722). Nil for a
+-- recipe no trainer teaches.
+---@param recipeID integer
+---@return integer[]?
+function C.RecipeTrainers(recipeID)
+	local set = ns.RecipeTrainerSets and ns.RecipeTrainerSets[recipeID]
+	return set and ns.TrainerSets and ns.TrainerSets[set] or nil
+end
+
+---@param npcID integer
+---@return boolean
+function C.RecipeTrainerEligible(npcID)
+	local spell = ns.TrainerAbilities[npcID]
+	return not spell or C_SpellBook.IsSpellKnown(spell)
 end
 
 ---@param npcIDs integer[]
@@ -304,6 +369,24 @@ local function ReadNPCs(npcIDs)
 			end)
 		end
 	end
+end
+
+-- Every trainer who teaches one of a profession's recipes, read along with the rank caps' trainers: a
+-- journeyman who trains no rank is still the one who shows its recipes, and needs a place to route to.
+---@param skillLine integer
+local function ReadRecipeTrainers(skillLine)
+	local seen, npcIDs = {}, {}
+	for recipeID, recipe in pairs(ns.RecipeData) do
+		if recipe.skillLine == skillLine then
+			for _, npcID in ipairs(C.RecipeTrainers(recipeID) or {}) do
+				if not seen[npcID] then
+					seen[npcID] = true
+					npcIDs[#npcIDs + 1] = npcID
+				end
+			end
+		end
+	end
+	ReadNPCs(npcIDs)
 end
 
 ---@param spellID integer
@@ -421,7 +504,8 @@ function C.EnsureProfession(skillLine)
 				end
 			end)
 		end
-		ReadNPCs(C.Trainers(skillLine, 0))
+		ReadNPCs(C.Trainers(skillLine))
+		ReadRecipeTrainers(skillLine)
 		-- The recipes queue their NPCs and quests behind this, so the snapshot is published behind those.
 		Enqueue(function()
 			Enqueue(function()
@@ -433,44 +517,118 @@ function C.EnsureProfession(skillLine)
 	return false
 end
 
--- True once the NPCs of one of an item's source lists are read, so the nearest can be picked without a read on
--- the way. `read` is that list's own record of what has been asked for, and `field` the list it names.
----@param itemID integer
+-- True when no NPC reads are pending for this list, including when Questie is unavailable.
+-- The list's read table records false while queued and true when the reads finish. `change` says what the
+-- finished read changed: "sources" when a plan reads it, "places" when only lines naming an NPC do, nil for nothing.
+---@param id integer
 ---@param read table<integer, boolean>
----@param field 'vendors'|'drops'
+---@param list fun(id: integer): integer[]?
+---@param change fun(id: integer): 'sources'|'places'|nil
 ---@return boolean
-local function EnsureNPCs(itemID, read, field)
+local function EnsureNPCs(id, read, list, change)
 	-- Without Questie nobody is known, and there is nothing to read.
 	if Q.State() ~= "ready" then
 		return true
 	end
-	if read[itemID] ~= nil then
-		return read[itemID]
+	if read[id] ~= nil then
+		return read[id]
 	end
-	read[itemID] = false
+	read[id] = false
 	Enqueue(function()
-		local found = C.ItemSources(itemID)
-		ReadNPCs(found and found[field] or {})
+		ReadNPCs(list(id) or {})
 		Enqueue(function()
-			read[itemID] = true
-			dirty = true
+			read[id] = true
+			local changed = change(id)
+			dirty = dirty or changed == "sources"
+			placed = placed or changed == "places"
 		end)
 	end)
 	return false
+end
+
+---@param set integer
+---@return integer[]?
+local function TrainerSet(set)
+	return ns.TrainerSets and ns.TrainerSets[set] or nil
+end
+
+-- Nil means a record still needs reading. A missing record or unknown player side leaves training available.
+---@param set integer
+---@return boolean?
+local function TrainerSetUnusable(set)
+	local trainers = TrainerSet(set)
+	if not trainers or #trainers == 0 or not ns.PlayerSide() then
+		return false
+	end
+	for _, npcID in ipairs(trainers) do
+		local npc = npcs[npcID]
+		if npc == nil then
+			return nil
+		end
+		if not npc or ns.SourceFactionUsable(npc.side) then
+			return false
+		end
+	end
+	return true
+end
+
+---@param recipeID integer
+---@return boolean
+function C.RecipeTrainersUnusable(recipeID)
+	local set = ns.RecipeTrainerSets and ns.RecipeTrainerSets[recipeID]
+	if not set then
+		return false
+	end
+	local unusable = TrainerSetUnusable(set)
+	if unusable == nil then
+		EnsureNPCs(set, trainerSetsRead, TrainerSet, function()
+			return TrainerSetUnusable(set) and "sources" or nil
+		end)
+	end
+	return unusable == true
+end
+
+---@param itemID integer
+---@return integer[]?
+local function Vendors(itemID)
+	local found = C.ItemSources(itemID)
+	return found and found.vendors or nil
+end
+
+---@param itemID integer
+---@return integer[]?
+local function Droppers(itemID)
+	local found = C.ItemSources(itemID)
+	return found and found.drops or nil
+end
+
+-- A plan reads an item's vendors only for a limited-stock reagent, at its nearest seller, and only once it has asked;
+-- every other read of vendors, and every read of droppers, is for a line that names them. Replanning every
+-- profession for those froze the client for seconds on the tooltip, tracker line or API call that read them first.
+---@param itemID integer
+---@return 'places'|nil
+local function VendorsChange(itemID)
+	if ns.PricesReadVendors(itemID) then
+		pricedVendors[itemID] = true
+		return nil
+	end
+	return "places"
 end
 
 -- True once an item's vendors are read, so the nearest can be picked without a read on the way.
 ---@param itemID integer
 ---@return boolean
 function C.EnsureVendors(itemID)
-	return EnsureNPCs(itemID, vendorsRead, "vendors")
+	return EnsureNPCs(itemID, vendorsRead, Vendors, VendorsChange)
 end
 
 -- True once an item's droppers are read, so the nearest can be picked without a read on the way.
 ---@param itemID integer
 ---@return boolean
 function C.EnsureDrops(itemID)
-	return EnsureNPCs(itemID, dropsRead, "drops")
+	return EnsureNPCs(itemID, dropsRead, Droppers, function()
+		return "places"
+	end)
 end
 
 -- Starts looking for the providers. An addon that loads later is picked up, and so is Questie finishing
@@ -492,3 +650,5 @@ function ns.InitCatalogue()
 		end
 	end)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

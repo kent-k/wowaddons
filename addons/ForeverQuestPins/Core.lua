@@ -49,21 +49,37 @@ local REFRESH_GAP = 0.15
 local hiddenQuestTracker
 local questTrackerAlphaBeforeCombat
 
+local function SetTrackerAlpha(frame, alpha)
+    if ns.TrySecureCall then
+        return ns.TrySecureCall(function(target, value)
+            target:SetAlpha(value)
+        end, frame, alpha)
+    end
+    -- Core loads after SecureCalls.lua in the shipped addon. Test harnesses that
+    -- load Core alone have no secure path.
+    frame:SetAlpha(alpha)
+    return true
+end
+
 function ns.ApplyQuestTrackerCombatHide(enteringCombat)
     if enteringCombat and ns.GetOption("hideQuestTrackerInCombat") then
         local frame = ObjectiveTrackerFrame
         if not frame or not frame.GetAlpha or not frame.SetAlpha then
             return
         end
-        if not hiddenQuestTracker then
-            hiddenQuestTracker = frame
-            questTrackerAlphaBeforeCombat = frame:GetAlpha()
-        end
         -- SetCollapsed runs Blizzard layout code and can taint secret aura reads.
         -- Alpha leaves the tracker collapse and anchor state untouched.
-        hiddenQuestTracker:SetAlpha(0)
+        if not hiddenQuestTracker then
+            local alpha = frame:GetAlpha()
+            if SetTrackerAlpha(frame, 0) then
+                hiddenQuestTracker = frame
+                questTrackerAlphaBeforeCombat = alpha
+            end
+        else
+            SetTrackerAlpha(hiddenQuestTracker, 0)
+        end
     elseif hiddenQuestTracker then
-        hiddenQuestTracker:SetAlpha(questTrackerAlphaBeforeCombat)
+        SetTrackerAlpha(hiddenQuestTracker, questTrackerAlphaBeforeCombat)
         hiddenQuestTracker = nil
         questTrackerAlphaBeforeCombat = nil
     end
@@ -89,7 +105,20 @@ local WATCHED_EVENTS = {
     "ZONE_CHANGED_NEW_AREA",
     "NAME_PLATE_UNIT_ADDED",
     "NAME_PLATE_UNIT_REMOVED",
+    "SUPER_TRACKING_CHANGED",
     "ADDON_ACTION_BLOCKED",
+    "ADDON_ACTION_FORBIDDEN",
+}
+
+local TAINT_BREADCRUMBS = {
+    PLAYER_REGEN_DISABLED = true,
+    PLAYER_REGEN_ENABLED = true,
+    PLAYER_ENTERING_WORLD = true,
+    SUPER_TRACKING_CHANGED = true,
+    QUEST_ACCEPTED = true,
+    QUEST_TURNED_IN = true,
+    QUEST_LOG_UPDATE = true,
+    ZONE_CHANGED_NEW_AREA = true,
 }
 
 function ns.RequestRefresh(reason)
@@ -163,13 +192,20 @@ local function QuestIDFromEvent(event, ...)
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
-    if event == "ADDON_ACTION_BLOCKED" then
-        local blockedAddon = ...
-        if blockedAddon == ADDON_NAME and ns.RunTaintScan and not taintScanned then
+    if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+        local blockedAddon, blockedFunc = ...
+        if ns.TaintWatch then
+            ns.TaintWatch:Note("[event] " .. event,
+                type(blockedFunc) == "string" and blockedFunc or blockedAddon)
+        end
+        local restricted = ns.AddOnActionsRestricted and ns.AddOnActionsRestricted()
+        if blockedAddon == ADDON_NAME and ns.RunTaintScan and not taintScanned
+            and not restricted then
             -- The block names us but every frame in its stack is Blizzard code.
             -- Capture what those frames hold before the session moves on; the
-            -- taint stays until something rewrites it. Once per session is
-            -- enough and keeps a combat map from printing the report repeatedly.
+            -- taint stays until something rewrites it. The scan reads the map,
+            -- so it must wait until combat and other restrictions clear. Once
+            -- per session is enough and keeps the report from printing again.
             taintScanned = true
             if C_Timer and C_Timer.After then
                 C_Timer.After(0, function()
@@ -181,9 +217,14 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         end
         return
     end
+    if ns.TaintWatch and TAINT_BREADCRUMBS[event] then
+        local detail = ...
+        ns.TaintWatch:Note("[event] " .. event,
+            type(detail) == "number" and detail or nil)
+    end
     if event == "ADDON_LOADED" then
         local loaded = ...
-        ns.TryRegisterQuestLinks()
+        if ns.TryRegisterQuestLinks then ns.TryRegisterQuestLinks() end
         if loaded == "Blizzard_WorldMap" then
             if ns.TryRegisterWorldMapDropdown then
                 ns.TryRegisterWorldMapDropdown()
@@ -198,9 +239,6 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
         ns.TryRegisterSettings()
         if ns.TryRegisterWorldMapDropdown then
             ns.TryRegisterWorldMapDropdown()
-        end
-        if ns.TryRegisterQuestTracker then
-            ns.TryRegisterQuestTracker()
         end
         if ns.MapPins then
             ns.MapPins:HookMap()
@@ -229,10 +267,11 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
     end
     if event == "PLAYER_LOGIN" then
         if ns.StartWelcome then ns.StartWelcome() end
-        ns.TryRegisterQuestLinks()
-        if ns.TryRegisterQuestTracker then ns.TryRegisterQuestTracker() end
+        if ns.TryRegisterQuestLinks then ns.TryRegisterQuestLinks() end
         ns.TryRegisterSettings()
-        if ns.TryRegisterWorldMapDropdown then ns.TryRegisterWorldMapDropdown() end
+        if ns.TryRegisterWorldMapDropdown then
+            ns.TryRegisterWorldMapDropdown()
+        end
         if ns.SyncSettingsCheckboxes then
             ns.SyncSettingsCheckboxes()
         end
@@ -244,8 +283,9 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
     end
     if event == "PLAYER_ENTERING_WORLD" then
         ns.TryRegisterSettings()
-        if ns.TryRegisterQuestTracker then ns.TryRegisterQuestTracker() end
-        if ns.TryRegisterWorldMapDropdown then ns.TryRegisterWorldMapDropdown() end
+        if ns.TryRegisterWorldMapDropdown then
+            ns.TryRegisterWorldMapDropdown()
+        end
         if ns.SyncSettingsCheckboxes then
             ns.SyncSettingsCheckboxes()
         end

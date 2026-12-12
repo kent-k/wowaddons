@@ -176,7 +176,8 @@ end
 local function MakeButton()
     if button or not WorldMapFrame then return end
     local host = WorldMapFrame.ScrollContainer or WorldMapFrame
-    button = CreateFrame("Button", "ForeverQuestPinsKLevelButton", host, "UIPanelButtonTemplate")
+    -- 부모는 WorldMapFrame (지도 스크롤 영역·캔버스의 자식 목록은 블리자드 핀 배치가 읽는 상태라 건드리지 않는다)
+    button = CreateFrame("Button", "ForeverQuestPinsKLevelButton", WorldMapFrame, "UIPanelButtonTemplate")
     button:SetSize(150, 20)
     button:SetPoint("TOP", host, "TOP", 0, -6)
     button:SetFrameLevel(host:GetFrameLevel() + 20)

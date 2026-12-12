@@ -6,6 +6,22 @@
 local _, ns = ...
 local KEY = ns.KEY
 
+-- 길 안내·추적 대상 바꾸기는 블리자드 지도·추적 창 상태를 쓴다. 애드온 코드에서 그냥 부르면 그 상태가 오염(taint)돼
+-- 전투 중 지도·퀘스트 추적 창이 막힐 수 있다 (ForeverQuestPins 1.3.1 이 같은 이유로 바꾼 방식을 따른다):
+-- 보안 실행 경로가 있으면 그쪽으로 부르고, 전투 중에는 아예 바꾸지 않는다.
+local function secureCall(fn, ...)
+  if type(CreateSecureDelegate) == "function" then
+    local ok, delegate = pcall(CreateSecureDelegate, fn)
+    if ok and type(delegate) == "function" then return pcall(delegate, ...) end
+  end
+  if type(securecallfunction) == "function" then return pcall(securecallfunction, fn, ...) end
+  return pcall(fn, ...)
+end
+
+local function inCombat()
+  return InCombatLockdown and InCombatLockdown()
+end
+
 local function makePoint(mapID, x, y)
   if UiMapPoint and UiMapPoint.CreateFromCoordinates then
     return UiMapPoint.CreateFromCoordinates(mapID, x, y)
@@ -19,19 +35,28 @@ function ns.SetWaypoint(mapID, x, y, label)
     ns.say(ns.NG .. "이 클라이언트에는 길 안내 기능이 없습니다.|r")
     return false
   end
+  if inCombat() then
+    ns.say(ns.NG .. "전투 중에는 길 안내를 바꿀 수 없습니다. 전투가 끝난 뒤 다시 해 주세요.|r")
+    return false
+  end
   if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(mapID) then
     ns.say(ns.NG .. ns.MapName(mapID) .. " 지도에는 길 안내를 놓을 수 없습니다.|r")
     return false
   end
-  local ok = pcall(C_Map.SetUserWaypoint, makePoint(mapID, x / 100, y / 100))
+  local point = makePoint(mapID, x / 100, y / 100)
+  local ok = secureCall(function() C_Map.SetUserWaypoint(point) end)
   if not ok then ns.say(ns.NG .. "길 안내를 놓지 못했습니다.|r") return false end
-  if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true) end
+  if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+    secureCall(function() C_SuperTrack.SetSuperTrackedUserWaypoint(true) end)
+  end
   ns.say(("길 안내: %s%s %.1f, %.1f  (지우기: %s/way|r)"):format(label and (label .. " — ") or "", ns.MapName(mapID), x, y, KEY))
   return true
 end
 
 local function clear()
-  if C_Map and C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
+  if inCombat() then return false end
+  if C_Map and C_Map.ClearUserWaypoint then secureCall(function() C_Map.ClearUserWaypoint() end) end
+  return true
 end
 
 local function findMap(q)
@@ -62,8 +87,7 @@ SlashCmdList.MAPKITWAY = function(msg)
   end
   if not x then
     if C_Map and C_Map.HasUserWaypoint and C_Map.HasUserWaypoint() then
-      clear()
-      ns.say("길 안내를 지웠습니다.")
+      if clear() then ns.say("길 안내를 지웠습니다.") else ns.say(ns.NG .. "전투 중에는 길 안내를 지울 수 없습니다.|r") end
     end
     ns.say("길 안내 사용법:")
     print(ns.TAG .. "  " .. KEY .. "/way 45.2 63.1|r          지금 지역의 그 좌표로 (설명을 뒤에 붙여도 됨)")

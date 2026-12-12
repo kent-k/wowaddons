@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -201,7 +201,8 @@ function ns.BuffRows(profession, level, hideLocked)
 					profession = profession.name,
 					locked = locked,
 					learned = learned,
-					state = other and "other" or State(learned, profession, skill),
+					state = (other or not learned and ns.SpecialisationLocked(recipeID)) and "other"
+						or State(learned, profession, skill),
 				}
 			end
 		end
@@ -458,3 +459,5 @@ function ns.BuffNodeState(item)
 	end
 	return "later"
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

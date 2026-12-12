@@ -47,4 +47,4 @@ addons/MapKit/
 - 포탈: 포에버 QuestieDB 오브젝트에 고정 포탈이 없다 (클래식엔 도시 포탈이 없음). 마법사 순간이동 훈련사는 마법사의 직업 훈련사로 나온다.
 
 ## 길 안내 (v0.9.18, `Waypoint.lua`)
-- `/way x y [설명]`, `/way 지역이름 x y`, `/way` = 지우기. 지도 아이콘 Ctrl+클릭 = 그 자리. `C_Map.SetUserWaypoint` + `C_SuperTrack.SetSuperTrackedUserWaypoint` (게임 기본 길 안내 화살표·거리). 던전 네비 정밀 위치는 사용자 웨이포인트를 기억했다가 되돌린다.
+- `/way x y [설명]`, `/way 지역이름 x y`, `/way` = 지우기. 지도 아이콘 Ctrl+클릭 = 그 자리. `C_Map.SetUserWaypoint` + `C_SuperTrack.SetSuperTrackedUserWaypoint` (게임 기본 길 안내 화살표·거리). 던전 네비 정밀 위치는 사용자 웨이포인트를 기억했다가 되돌린다. 길 안내 쓰기·지우기는 보안 호출(CreateSecureDelegate → securecallfunction)로 하고 전투 중에는 거절한다 — 애드온 코드의 추적 대상 쓰기가 지도·추적 창을 오염시켜 전투 중 막힘·퀘스트 추적 창 멈춤을 부를 수 있음 (ForeverQuestPins 1.3.1 과 같은 방식, v0.9.27).

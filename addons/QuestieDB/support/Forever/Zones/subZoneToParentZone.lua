@@ -4,6 +4,7 @@ local ZoneDB = QuestieLoader:ImportModule("ZoneDB")
 --? If you want to add something in subZoneToParentZone overwrite the data in this table
 ---@type table<AreaId, AreaId> table<SubAreaId, ParentAreaId>
 ZoneDB.private.subZoneToParentZoneOverride = [[return {
+    [25] = 46, -- Blackrock Mountain -> Burning Steppes
     [133] = 1, -- New Tinkertown -> Dun Morogh
     [135] = 1, -- Frostmane Hold -> Dun Morogh
     [1585] = 1584, -- Blackrock Depths - Shadowforge City -> Blackrock Depths
@@ -689,7 +690,7 @@ ZoneDB.private.subZoneToParentZone = [[return {
   [1137] = 357, -- Lower Wilds -> Feralas
   [1156] = 17, -- Southern Barrens -> The Barrens
   [1157] = 17, -- Southern Gold Road -> The Barrens
-  [1216] = 16, -- Timbermaw Hold -> Azshara
+  [1216] = 16, -- Blackmaw Hold -> Azshara
   [1217] = 16, -- Vanndir Encampment -> Azshara
   [1218] = 16, -- TESTAzshara -> Azshara
   [1219] = 16, -- Legash Encampment -> Azshara

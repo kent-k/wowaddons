@@ -1,14 +1,18 @@
--- Machine translated (2026-10-16); corrections welcome: https://github.com/cjber/skillup-forever/issues/new?template=translation.yml
+local ForeverCoreHostChunk = function(...) -- Machine translated (2026-10-16); corrections welcome: https://github.com/cjber/skillup-forever/issues/new?template=translation.yml
 local _, ns = ...
 if GetLocale() ~= "zhCN" then
 	return
 end
 local L = ns.L
+L["The reagent search stays out of a linked profession window."] =
+	"材料搜索不再出现在链接的专业技能窗口中。" -- mt
+L["Show money beside each recipe. Turning this off keeps prices in the recipe tooltip."] =
+	"在每个配方旁显示金钱。关闭后价格仍显示在配方鼠标提示中。" -- mt
+L["Show prices on recipe rows"] = "在配方行显示价格" -- mt
+L["Show recipe tooltip on hover"] = "悬停时显示配方提示" -- mt
+L["Show the SkillUp tooltip beside the Professions window when hovering a recipe. Turn it off to keep the reagents clear."] =
+	"悬停配方时在专业窗口旁显示 SkillUp 提示。关闭可避免遮挡材料。" -- mt
 
-L["%d %s"] = "%d %s"
-L["%d crafts to %d, %s"] = "制造%d次至%d，%s"
-L["%d crafts to %d, %s, at %s"] = "制造%d次至%d，%s，地点：%s"
-L["%d more"] = "还有%d个"
 L["%d of %d"] = "%d/%d"
 L["%d reagents have no price"] = "%d 种材料没有价格"
 L["%d to %d"] = "%d至%d"
@@ -34,8 +38,8 @@ L["/skillup unskip <recipe ID> shows one again, /skillup unskip all every one."]
 	"/skillup unskip <recipe ID> 恢复显示一个，/skillup unskip all 恢复全部。"
 L["A Reagents tab on a merchant's window that lists the reagents your tracked routes still need from that merchant and their total cost. Buy them from the merchant's own window."] =
 	"在商人窗口显示材料标签页，列出你追踪的路线仍需要从该商人处购买的材料及其总费用。请在商人窗口中购买。"
-L["A material your professions gather costs what selling it would bring instead of nothing: its auction price after the 5% cut, or its vendor sell price if that is more. Used for the route and the costs on recipe rows. Auction prices need Auctionator or TradeSkillMaster."] =
-	"你的专业采集的材料按出售所得计价，而不是免费：扣除5%手续费后的拍卖价，或更高时按商人收购价。用于路线和配方行的成本。拍卖价需要Auctionator/TradeSkillMaster。"
+L["A material your professions gather costs what selling it would bring instead of nothing: its auction price after the 5% cut, or its vendor sell price if that is more. Used for the route and the costs on recipe rows. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"你的专业采集的材料按出售所得计价，而不是免费：扣除5%手续费后的拍卖价，或更高时按商人收购价。用于路线和配方行的成本。拍卖价需要Auctionator/TradeSkillMaster / AHDB / Naowh Forever / Forever Ledger。"
 L["Keeps the shared Forever tracker where you put it. The grip at its top no longer drags it."] =
 	"将共享的 Forever 追踪器保持在您放置的位置。顶部的拖拽手柄不再移动它。"
 L["Lock the tracker"] = "锁定追踪器"
@@ -44,7 +48,6 @@ L["AH"] = "拍卖行"
 L["Add the start of each recipe's difficulty range. This is separate from the skill needed to learn it."] =
 	"显示每个配方难度区间的起点。这与学习它所需的技能不同。"
 L["Addon"] = "插件"
-L["Adventure Guide Forever can plan this quest chain."] = "Adventure Guide Forever可以规划这条任务链。"
 L["Also for this slot"] = "此部位的其他物品"
 L["Annotate trainer recipes"] = "标注训练师配方"
 L["Another craft makes this recipe, not yours."] = "此配方由其他专业制造，而不是你的专业。"
@@ -53,7 +56,6 @@ L["At the %d cap: no trainer teaches the next rank."] = "已达上限%d：没有
 L["At the cursor"] = "鼠标位置"
 L["AtlasLoot is installed but not running: enable it in the AddOns list, or update it if out of date."] =
 	"AtlasLoot已安装但未运行：请在插件列表中启用，或在过期时更新。"
-L["Attach to quest tracker"] = "附着到任务追踪栏"
 L["Auction house"] = "拍卖行"
 L["Auction price if higher"] = "拍卖价（若更高）"
 L["Auctionator hasn't seen these reagents yet: scan the auction house with it to price them."] =
@@ -66,11 +68,11 @@ L["Beside the Professions window"] = "专业窗口旁边"
 L["Buy %d %s"] = "购买%d个%s"
 L["Buy %s"] = "购买%s" -- mt
 L["Buy %s at %d"] = "在%2$d购买%1$s" -- mt
-L["Buy all"] = "全部购买"
 L["Buy and read %s at %d"] = "购买并阅读%s（技能%d）"
 L["Buy and read %s at %d (level %d)"] = "购买并阅读%s（技能%d，等级%d）"
 L["Buy reagents"] = "购买材料"
 L["Buy reagents at the auction house"] = "在拍卖行购买材料"
+L["Buy these items on the Merchant tab."] = "在“商人”标签页购买这些物品。" -- mt
 L["Can learn it"] = "可以学习"
 L["Cheapest skill-up"] = "最便宜的技能提升"
 L["Chest"] = "胸部"
@@ -80,6 +82,8 @@ L["Click to craft %d."] = "点击制造%d个。"
 L["Click to open the recipe."] = "点击打开配方。"
 L["Click to show a recipe again."] = "点击恢复显示一个配方。"
 L["Close"] = "关闭"
+L["Compare the lowest known crafting cost per item with its Auctionator price after the 5% cut."] =
+	"比较每件物品已知的最低制造成本与扣除5%手续费后的Auctionator价格。" -- mt
 L["Complete %s at %d"] = "完成%s（技能%d）"
 L["Complete %s at %d (level %d)"] = "完成%s（技能%d，等级%d）"
 L["Complete %s first: you're at your cap."] = "请先完成%s：你已达上限。"
@@ -91,27 +95,26 @@ L["Craft %d× %s"] = "制造%d× %s"
 L["Craft %s"] = "制造%s"
 L["Craft"] = "制造"
 L["Craft next"] = "制造下一个"
+L["Only show gear from my professions"] = "只显示我的专业制作的装备"
 L["Crafted gear"] = "制造装备"
+L["Crafting cost: %s / Auctionator sale: %s"] = "制造成本：%s / Auctionator售价：%s" -- mt
 L["Crafts"] = "制造次数"
 L["Don't count it"] = "不计入"
 L["Dropped by"] = "掉落自"
 L["Each"] = "单价"
-L["Enable Shortest Path Forever for walked routes and boat times."] =
-	"启用Shortest Path Forever以获得步行路线和船只时刻。"
 L["Every recipe that uses it"] = "所有使用它的配方"
 L["Fee"] = "费用"
 L["Fees"] = "费用"
 L["Feet"] = "脚"
 L["Finger"] = "手指"
 L["First used at"] = "首次使用于"
-L["Forever addons"] = "Forever插件"
 L["Gather %d %s"] = "采集%d个%s"
 L["Gathering skill on nodes"] = "采集点的采集技能"
 L["Hands"] = "手部"
 L["Have (bags and bank)"] = "已有（背包和银行）"
 L["Head"] = "头部"
-L["Herb and ore node tooltips show the skill they need and its colour at yours (English client only). Skinnable corpses show ? until the skinning rule is confirmed on Forever."] =
-	"草药和矿脉的鼠标提示会显示所需技能及其相对你技能的颜色（仅限英文客户端）。可剥皮的尸体在Forever上的剥皮规则确认前显示?。"
+L["Herb and ore node tooltips show the skill they need and its colour at yours. Skinnable corpses show ? until the skinning rule is confirmed on Forever."] =
+	"草药和矿脉的鼠标提示会显示所需技能及其相对你技能的颜色。可剥皮的尸体在Forever上的剥皮规则确认前显示?。"
 L["Install AtlasLoot to see the recipes vendors, quests and drops would add."] =
 	"安装AtlasLoot以查看商人、任务和掉落可提供的配方。"
 L["Install QuestieDB and AtlasLoot to see where recipes, vendors and trainers are."] =
@@ -147,8 +150,8 @@ L["No crafted gear you can make yet. Tick the box above to see gear you cannot m
 	"暂无你能制造的装备。勾选上方的选项以查看你不能制造的装备。"
 L["No skill data for this recipe yet."] = "此配方暂无技能数据。"
 L["No trainer teaches this rank: a book does."] = "没有训练师教授此等级：需要书籍。"
+L["Preview recipe"] = "预览配方" -- mt
 L["No trainer teaches this rank: a quest does."] = "没有训练师教授此等级：需要任务。"
-L["Not in this route: you chose Not this recipe."] = "不在此路线中：你选择了“不要此配方”。"
 L["Not this recipe"] = "不要此配方"
 L["Nothing priced you know skills up past %d."] = "你已知且有价格的配方都无法将技能提升到%d以上。"
 L["Nothing to buy for this route."] = "此路线无需购买任何物品。"
@@ -160,8 +163,6 @@ L["One line in chat the first time a new version loads."] = "新版本首次加�
 L["Open"] = "打开"
 L["Open %s to craft from here."] = "打开%s以便在此制造。"
 L["Open recipe"] = "打开配方"
-L["Orange, yellow, green and grey thresholds when hovering a recipe."] =
-	"鼠标悬停在配方上时显示橙、黄、绿、灰的分界点。"
 L["Per craft"] = "每次制作"
 L["Per skill-up"] = "每点技能"
 L["Per skill-up is the cost of one skill point. Per craft is what one craft costs or earns, shown on recipes that no longer give skill too."] =
@@ -178,8 +179,6 @@ L["Ranged"] = "远程"
 L["Read %s at %d"] = "阅读%s（技能%d）"
 L["Read %s at %d (level %d)"] = "阅读%s（技能%d，等级%d）"
 L["Read %s first: you're at your cap."] = "请先阅读%s：你已达上限。"
-L["Reagent cost divided by skill-up chance, on recipe rows and in the tooltip. Common vendor reagents are priced from the start and updated at merchants you visit, reagents you gather are free unless you value them under Prices, and auction prices need Auctionator or TradeSkillMaster."] =
-	"材料成本除以技能提升几率，显示在配方行和鼠标提示中。常见商人材料一开始就有价格，并在你访问商人时更新；你采集的材料免费，除非你在“价格”中为其定价；拍卖价需要Auctionator/TradeSkillMaster。"
 L["Reagent tooltips"] = "材料鼠标提示"
 L["Reagents"] = "材料"
 L["Reagents  (have / need)"] = "材料  （已有 / 需要）"
@@ -194,10 +193,12 @@ L["Required skill, skill-up chance and cost on profession trainer recipes, and w
 	"在专业训练师的配方上显示所需技能、技能提升几率和成本，并指出你的路线下一步最适合学习哪个。"
 L["Requires"] = "需要"
 L["Replan"] = "重新规划"
+L["Resizes the Shopping list and its copy window, and changes the size of reagent text on SkillUp profession pages."] =
+	"调整购物清单及其复制窗口的大小，并更改SkillUp专业页面上材料文字的大小。" -- mt
 L["Route"] = "路线"
 L["Route and trainer"] = "路线和训练师"
-L["Route incomplete: %d recipes left out, their reagents not priced yet."] =
-	"路线不完整：遗漏了%d个配方，其材料尚无价格。"
+L["Route incomplete: %d recipes left out because their costs or sale values are unknown."] =
+	"路线不完整：%d 个配方因成本或出售价值未知而被排除。"
 L["Route needs"] = "路线需要"
 L["Route: %d/%d · %s to %d"] = "路线：%d/%d · %s至%d"
 L["Sales"] = "出售"
@@ -207,7 +208,6 @@ L["Scan the auction house with Auctionator, or visit a vendor, to price reagents
 	"用Auctionator扫描拍卖行或访问商人来获取材料价格。"
 L["Scroll"] = "配方"
 L["Search"] = "搜索"
-L["Search reagents at the auction house"] = "在拍卖行搜索材料"
 L["Sells for"] = "售价"
 L["Sells for x%g"] = "售价 x%g"
 L["Set waypoint"] = "设置路径点"
@@ -215,8 +215,8 @@ L["Shift-click to link the scroll."] = "Shift-点击以链接配方。"
 L["Shift: used in %d of your recipes"] = "Shift：用于你的%d个配方"
 L["Shoulder"] = "肩部"
 L["Show again: %s"] = "恢复显示：%s"
-L["Show cost per skill-up"] = "显示每点技能成本"
 L["Show gear I cannot make yet"] = "显示我还不能制造的装备"
+L["Show prices on crafted item tooltips"] = "在制造物品的提示中显示价格" -- mt
 L["Show profession routes in the objective tracker. Hiding them keeps your tracked professions and targets."] =
 	"在目标追踪栏中显示专业路线。隐藏时会保留你追踪的专业和目标。"
 L["Show skill on recipe rows"] = "在配方行显示技能"
@@ -224,7 +224,6 @@ L["Show skill range start on rows"] = "在行上显示区间起点"
 L["Show the merchant Reagents tab"] = "显示商人材料标签页"
 L["Show the crafted gear tab"] = "显示制造装备标签页"
 L["Show the levelling route tab"] = "显示升级路线标签页"
-L["Show thresholds tooltip"] = "显示分界点提示"
 L["Show tracked professions"] = "显示追踪的专业"
 L["Skill  %d/%d     Target"] = "技能  %d/%d     目标"
 L["Skill points a craft"] = "每次制造技能点"
@@ -238,28 +237,22 @@ L["SkillUp report"] = "SkillUp报告"
 L["Skipped (%d)"] = "已跳过（%d）"
 L["Skipped (%d):"] = "已跳过（%d）："
 L["Sold by"] = "出售者"
-L["Sort by"] = "排序"
 L["Sort recipes"] = "配方排序"
-L["Sort recipes in one list, learned first, then unlearned. Default restores categories."] =
-	"将配方排成一个列表，已学习的在前，未学习的在后。“默认”恢复分类。"
 L["Source"] = "来源"
 L["Source unknown"] = "来源未知"
 L["Stop tracking"] = "取消追踪"
-L["Subtract what the crafted item sells for from its cost. Auction prices need Auctionator or TradeSkillMaster, are after the 5% cut, and may not sell."] =
-	"从成本中减去制造物品的售价。拍卖价需要Auctionator/TradeSkillMaster，已扣除5%手续费，且不一定能卖出。"
+L["Subtract what the crafted item sells for from its cost. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger, are after the 5% cut, and may not sell."] =
+	"从成本中减去制造物品的售价。拍卖价需要Auctionator/TradeSkillMaster / AHDB / Naowh Forever / Forever Ledger，已扣除5%手续费，且不一定能卖出。"
 L["Taught by %s trainers."] = "由%s训练师教授。"
 L["The place this recipe is taught isn't known yet."] = "尚不清楚在哪里学习此配方。"
 L["The rest comes from a vendor or your gathering."] = "其余来自商人或你的采集。"
 L["The route asks for %d to reach %d in 9 runs of 10; a worse run needs more."] =
 	"路线按%d个计算，十次中有九次能达到%d；运气差时需要更多。"
 L["The source of this recipe isn't known."] = "此配方的来源未知。"
-L["These reagents have no vendor price. Auction prices need Auctionator or TradeSkillMaster."] =
-	"这些材料没有商人价格。拍卖价需要Auctionator/TradeSkillMaster。"
 L["To buy"] = "待购买"
 L["Tool"] = "工具"
 L["Tooltips and sorting"] = "鼠标提示和排序"
 L["Track"] = "追踪"
-L["Tracked routes (Shift for all)"] = "追踪的路线（Shift显示全部）"
 L["Tracker scale"] = "追踪栏大小"
 L["Train %s"] = "学习%s"
 L["Train %s at %d"] = "学习%s（技能%d）"
@@ -267,8 +260,6 @@ L["Train %s at %d (level %d)"] = "学习%s（技能%d，等级%d）"
 L["Train %s first."] = "请先学习%s。"
 L["Train %s first: you're at your cap."] = "请先学习%s：你已达上限。"
 L["Trinket"] = "饰品"
-L["Turn this off to drag the shared Forever tracker anywhere on screen."] =
-	"关闭此项后可将共享的Forever追踪栏拖到屏幕任意位置。"
 L["Update QuestieDB to see vendors, quests and trainers, with waypoints to them."] =
 	"更新QuestieDB以查看商人、任务和训练师，并可设置路径点。"
 L["Used in"] = "用于"
@@ -276,22 +267,16 @@ L["Value gathered materials at what they'd sell for"] = "按售价计算采集�
 L["Vendor"] = "商人"
 L["Vendor reagents"] = "商人材料"
 L["Vendor sell price"] = "商人收购价"
-L["Visit a vendor to price reagents. Auction prices need Auctionator or TradeSkillMaster."] =
-	"访问商人以获取材料价格。拍卖价需要Auctionator/TradeSkillMaster。"
+L["Visit a vendor to price reagents. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"访问商人以获取材料价格。拍卖价需要Auctionator/TradeSkillMaster / AHDB / Naowh Forever / Forever Ledger。"
 L["Waist"] = "腰部"
 L["Waypoint to a trainer"] = "前往训练师的路径点"
 L["Waypoint to a vendor: %s"] = "前往商人的路径点：%s"
 L["Waypoint to the quest giver: %s"] = "前往任务NPC的路径点：%s"
-L["What hovering an item says about your professions: how much of it your tracked routes need (hold Shift for every recipe that uses it), every such recipe and its colour, or nothing."] =
-	"鼠标悬停物品时显示的专业信息：你追踪的路线需要多少（按住Shift查看所有使用它的配方）、所有此类配方及其颜色，或不显示。"
 L["What's new after an update"] = "更新后的新内容"
 L["Where the tooltip goes when you hover a recipe. Beside the window, it stays clear of the reagents."] =
 	"鼠标指向配方时提示显示的位置。放在窗口旁边就不会挡住材料。"
-L["While the auction house is open, the Professions window offers a search for the selected recipe's reagents: as many as the crafts you choose still need after your bags and bank. Auctionator's shopping list carries the quantities; without it, each click puts the next reagent in the search box."] =
-	"拍卖行打开时，专业窗口可以搜索所选配方的材料：数量为扣除背包和银行后，你选择的制造次数仍需要的数量。Auctionator的购物清单会带上数量；没有它时，每次点击会把下一个材料填入搜索框。"
-L["With Shortest Path Forever, a click leads you there."] = "有Shortest Path Forever时，点击即可带你前往。"
-L["With Shortest Path Forever, this picks the nearest by travel time and leads you there."] =
-	"有Shortest Path Forever时，会按路程时间选择最近的并带你前往。"
+L["Window scale"] = "窗口缩放" -- mt
 L["World drop"] = "世界掉落"
 L["Wrist"] = "手腕"
 L["You have it"] = "已拥有"
@@ -363,6 +348,7 @@ L["  %d items have no price yet"] = "  %d 件物品还没有价格"
 L["%d x %s - %s each"] = "%d x %s - 每个 %s"
 L["%d x %s - price unknown"] = "%d x %s - 价格未知"
 L["%s to %d"] = "%s至%d"
+L[" · "] = " · "
 L[", "] = "，"
 L[", price seen %d days ago"] = "，%d 天前的价格"
 L["/skillup export - show the trainer requirements this character has seen, to paste into a report"] =
@@ -378,14 +364,17 @@ L["Copy shopping list"] = "复制购物清单"
 L["Gather"] = "采集"
 L["Need %d, have %d, missing %d  %s  %s each  %s"] = "需要 %d，已有 %d，缺少 %d  %s  每个 %s  %s"
 L["No tracked profession"] = "没有追踪的专业"
+L["No vendor or trainer on the shopping list has a known location."] =
+	"购物清单上没有已知位置的商人或训练师。"
 L["Nothing is missing from the shopping list."] = "购物清单里没有缺少的东西。"
 L["Nothing to buy"] = "没有可买的东西"
 L["Plan buy trip"] = "规划购买"
 L["Plan this route again from today's prices and recipes."] = "根据今天的价格和配方重新规划此路线。"
 L["Shopping list"] = "购物清单"
-L["Shortest Path Forever cannot plan the full trip; setting a waypoint to the first vendor."] =
-	"Shortest Path Forever 无法规划整个行程；已设置前往第一个商人的路径点。"
-L["Shortest Path Forever is needed to plan this trip."] = "规划此行程需要 Shortest Path Forever。"
+L["Shortest Path Forever cannot plan the full trip; setting a waypoint to the first stop."] =
+	"Shortest Path Forever 无法规划整个行程；已设置前往第一个站点的路径点。"
+L["Shortest Path Forever is needed to plan the full trip; setting a waypoint to the first stop."] =
+	"规划整个行程需要 Shortest Path Forever；已设置前往第一个站点的路径点。"
 L["SkillUp Forever shopping list"] = "SkillUp Forever 购物清单"
 L["The text is selected. Press Ctrl+C (Cmd+C on a Mac) to copy it."] =
 	"文本已选中。按Ctrl+C（Mac上为Cmd+C）复制。"
@@ -412,8 +401,8 @@ L["The newest pin takes priority where skill ranges overlap."] =
 L["Pinned (%d)"] = "已固定（%d）" -- mt
 L["crafted"] = "制作" -- mt
 L["List unlearned recipes"] = "列出未学习的配方"
-L["Adds the recipes of the open profession you have not learned under an Unlearned divider, greyed and marked with a trainer or recipe item and the skill it asks. They cannot be selected or crafted."] =
-	"在“未学习”分隔线下列出当前专业中你尚未学习的配方，以灰色显示，并标明训练师或配方以及所需技能。它们无法被选中或制作。"
+L["Adds the recipes of the open profession you have not learned under an Unlearned divider, greyed and marked with a trainer or recipe item and the skill it asks. Click a row to preview the recipe."] =
+	"在“未学习”分隔线下列出当前专业中你尚未学习的配方，以灰色显示，并标明训练师或配方以及所需技能。点击条目可预览配方。"
 L["Not learned · %s"] = "未学习 · %s"
 L["Trainer"] = "训练师"
 L["Recipe item"] = "配方"
@@ -429,13 +418,13 @@ L["Shift-click crafts all %d."] = "按住Shift点击制造全部%d个。" -- mt
 L["The game's Craft button is not ready for this recipe."] = "游戏自带的制造按钮尚未对这份配方就绪。" -- mt
 L["vendor, limited stock"] = "商人，库存有限" -- mt
 L["Sells %d at a time"] = "每次出售 %d 个" -- mt
-L["This route is mostly %s: %d recipes are left out until their reagents are priced."] =
-	"这条路线主要需要%s：在材料定价前有%d个配方被排除。" -- mt
+L["This route is mostly %s: %d recipes are left out until their costs or sale values are known."] =
+	"此路线主要使用 %s：%d 个配方会在成本或出售价值确定后加入。"
 L["Price self-supplied reagents at auction values"] = "Price self-supplied reagents at auction values" -- mt
-L["A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator or TradeSkillMaster."] =
-	"A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator/TradeSkillMaster." -- mt
+L["A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"A reagent you gather, loot or already own costs what selling it would bring - its auction price after the 5% cut, or its vendor sell price if that is more - instead of counting as free. With no market price it stays unpriced rather than free. Auction prices need Auctionator/TradeSkillMaster / AHDB / Naowh Forever / Forever Ledger." -- mt
 
--- Shared debug log (Forever Core's Core/Log.lua).
+-- Shared debug log (ForeverCore's Core/Log.lua).
 L["Only buffs for your level"] = "仅显示适合你等级的增益"
 L["Lists only the recipes whose product is a buff you can use at your level: elixirs, flasks, Well Fed food, protection potions, stones, oils and armour kits. Highest required level first. Learned recipes come first, then unlearned ones when those are listed."] =
 	"仅列出产物是你在当前等级可使用的增益的配方：药剂、合剂、饱食食物、防护药水、磨刀石、油和护甲套装。所需等级最高的排在最前。已学习的配方排在前，未学习的配方在列出时排在后面。"
@@ -483,14 +472,119 @@ L["On (the default), a reagent you could gather, fish or loot from creatures is 
 	"开启（默认）：你可以采集、钓鱼或从生物身上剥取的试剂会从商人或拍卖行购买。关闭：自己获取花费其出售价值。"
 L["Shift + wheel, or drag, scrolls the timeline sideways."] =
 	"按住 Shift 滚动滚轮，或拖动，可横向滚动时间线。"
-L["SkillUp's list"] = "SkillUp 的列表"
 L["Timeline"] = "时间线"
 L["Turning Buy reagents on writes an Auctionator list with every auction reagent still missing."] =
 	"开启“购买试剂”会写入一个 Auctionator 列表，包含所有仍缺少的拍卖行试剂。"
 L["Without Auctionator, a recipe's Search button fills the game's own auction box one reagent at a time."] =
 	"没有 Auctionator 时，配方的“搜索”按钮会一次一个试剂地填入游戏自带的拍卖搜索框。"
+L["%s needs ForeverCore. Install it from CurseForge, or choose Reinstall on ForeverCore in the CurseForge app."] =
+	"%s 需要 ForeverCore。请从 CurseForge 安装，或在 CurseForge 应用中为 ForeverCore 选择重新安装。" -- mt
+L["%s: the installed ForeverCore is another addon (%s). Remove it and install ForeverCore from CurseForge."] =
+	"%s：已安装的 ForeverCore 是另一个插件（%s）。请移除它并从 CurseForge 安装 ForeverCore。" -- mt
+L["%s: ForeverCore is turned off. Enable it in the AddOns list to fix this."] =
+	"%s：ForeverCore 已禁用。请在插件列表中启用它来解决此问题。" -- mt
 L["%s: %s is out of date. Update it to fix this."] = "%s：%s 已过期。请更新它来解决此问题。" -- mt
 L["%s: %s are out of date. Update them to fix this."] = "%s：%s 已过期。请更新它们来解决此问题。" -- mt
 L["%s could not start. Reinstall %s to fix this."] = "%s 无法启动。请重新安装 %s 来解决此问题。" -- mt
-L["The skill band clears the recipe icon and the Reagents header."] =
-	"技能条不再遮挡配方图标和“材料”标题。" -- mt
+L["Region sale average"] = "地区平均成交价"
+L["Region sale average if higher"] = "较高时使用地区平均成交价"
+L["Region sale averages need TradeSkillMaster and its desktop app. They estimate value from reported regional sales and purchases, with the vendor price as a floor. They do not guarantee a sale."] =
+	"地区平均成交价需要 TradeSkillMaster 及其桌面应用。此价格根据已记录的地区买卖估算价值，且不低于商店售出价。此价格不保证物品能够售出。"
+
+L["Counts include spares for an estimated %d%% chance to finish the whole route."] =
+	"数量包含预留，以估计 %d%% 的概率完成整条路线。" -- mt
+L["Restock visit cost"] = "补货往返费用" -- mt
+L["Not counted"] = "不计入" -- mt
+L["What one trip to buy more reagents is worth, in copper, when a run takes more crafts than planned. It is added to that reagent's purchase price only when it happens. Leave it at zero to count no trip."] =
+	"当一次制作需要比计划更多的次数时，一趟去购买更多材料的费用值多少铜币。它只在实际发生时加到该材料的购买价格上。保持为零则不计算往返费用。" -- mt
+L["%s (%s)"] = "%s (%s)"
+L["%s profit per craft"] = "每次制造 %s 利润"
+L["%s profit per skill-up"] = "每点技能 %s 利润"
+L["Auction price"] = "拍卖价格"
+L["Auction prices from"] = "拍卖价格来源"
+L["Auctionator"] = "Auctionator"
+
+L["Skill %d to %d, %s"] = "技能%d至%d，%s" -- mt
+L["Skill %d to %d, %s, at %s"] = "技能%d至%d，%s，地点：%s" -- mt
+L["%s, uses materials you have"] = "%s，使用你已有的材料" -- mt
+L["Unlearned recipe order"] = "未学配方排序" -- mt
+L["How recipes you have not learned are ordered. Learned recipes keep the selected recipe order."] =
+	"尚未学会的配方的排序方式。已学配方保留所选的排序方式。" -- mt
+L["TSM regional sales per day"] = "TSM地区每日销量" -- mt
+L["Average sold per auction house in your region, reported by TSM."] =
+	"TSM报告的所在地区每个拍卖行的平均销量。" -- mt
+
+L["Open %s from your spellbook."] = "从法术书中打开%s。"
+
+L["Recipes on Shift"] = "按住Shift显示配方" -- mt
+L["Show recipes on Shift or always. Off hides reagent details, including route needs."] =
+	"按住Shift或始终显示配方。关闭后会隐藏材料详情，包括路线需求。" -- mt
+L["Show route needs on item tooltips"] = "在物品提示中显示路线需求" -- mt
+L["Show how much of an item your tracked routes still need. Turn this off to keep recipe details without the route line."] =
+	"显示追踪路线还需要多少此物品。关闭后可保留配方详情，但隐藏路线行。" -- mt
+
+L["Raises yellow and green skill-up chances by 4% of the base chance per Working Overtime rank, for a 20% increase at five ranks. It fits 408 logged crafts at five ranks; the lower ranks are an estimate. This starts off, so chances use the base formula."] =
+	"Working Overtime每一级将黄色和绿色配方的技能提升几率提高基础几率的4%，五级时提高20%。该估算与五级时记录的408次制作相符，较低等级为推算值。此选项默认关闭，因此几率使用基础公式。" -- mt
+L["Craft counts and shopping quantities are estimates. You may need more reagents."] =
+	"制作次数和采购数量均为估算。你可能需要更多材料。" -- mt
+L["Include Working Overtime estimate"] = "计入Working Overtime估算" -- mt
+
+L["No trainer of your faction teaches this recipe."] = "你的阵营没有训练师教授这个配方。" -- mt
+L["%s (level %d)"] = "%s（等级 %d）" -- mt
+
+L["Highest craft profit"] = "单次制造利润最高" -- mt
+
+L["AHDB"] = "AHDB" -- mt
+
+L["Naowh Forever"] = "Naowh Forever" -- mt
+
+L["AHDB, %s"] = "AHDB, %s" -- mt
+
+L["Naowh Forever, %s"] = "Naowh Forever, %s" -- mt
+
+L["Forever Ledger"] = "Forever Ledger" -- mt
+
+L["Forever Ledger, %s"] = "Forever Ledger, %s" -- mt
+
+L["you loot it from creatures, would sell for %s"] = "从生物身上拾取，可售得%s" -- mt
+
+L["you gather it (%s), would sell for %s"] = "自行采集（%s），可售得%s" -- mt
+
+L["Scan the auction house with AHDB, or visit a vendor, to price reagents."] =
+	"使用AHDB扫描拍卖行，或拜访商人以获取材料价格。" -- mt
+
+L["Update Naowh Forever's auction data, or visit a vendor, to price reagents."] =
+	"更新Naowh Forever的拍卖数据，或拜访商人以获取材料价格。" -- mt
+
+L["Run a full scan in Forever Ledger, or visit a vendor, to price reagents."] =
+	"Run a full scan in Forever Ledger, or visit a vendor, to price reagents." -- mt
+
+L["Choose Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger. The chosen price wins; the others fill gaps. Tooltips show the observation's age when known."] =
+	"选择Auctionator、TradeSkillMaster、AHDB、Naowh Forever或Forever Ledger。优先采用所选来源的价格，其他来源补充缺失价格。已知记录时间时，鼠标提示会显示其距今时间。" -- mt
+
+L["Sort recipes in one list, learned first, then unlearned. Highest craft profit includes grey recipes. Default restores categories."] =
+	"将配方排在同一列表中，已学会的在前，未学会的在后。单次制造利润排序包含灰色配方。默认恢复分类。" -- mt
+
+L["These reagents have no vendor price. Auction prices need Auctionator, TradeSkillMaster, AHDB, Naowh Forever or Forever Ledger."] =
+	"这些材料没有商人价格。拍卖价需要Auctionator/TradeSkillMaster, AHDB, Naowh Forever, Forever Ledger。" -- mt
+L["Select %s in the recipe list first."] = "请先在配方列表中选择%s。" -- mt
+
+L["Show reagent search"] = "显示材料搜索"
+L["Click Search in the Professions window to find missing reagents. Without Auctionator, each click fills the auction house search box with the next reagent."] =
+	"点击专业窗口中的搜索来查找缺少的材料。如果未安装 Auctionator，每次点击会在拍卖行搜索框中填入下一种材料。"
+L["Keep Auctionator shopping lists"] = "保留 Auctionator 购物清单"
+L["Save lists for tracked routes set to Buy reagents and for recipe searches. Turn this off to stop saving lists and keep using Search."] =
+	"为设为购买材料的追踪路线和配方搜索保存购物清单。关闭后不再保存购物清单，仍可使用搜索。"
+
+L["Price route"] = "查询路线价格" -- mt
+L["Search for missing or old reagent prices using a temporary Auctionator shopping list."] =
+	"使用 Auctionator 临时购物清单查询缺失或过时的材料价格。" -- mt
+L["Price route requires Auctionator."] = "查询路线价格需要 Auctionator。" -- mt
+L["Wait for Auctionator to finish searching."] = "请等待 Auctionator 完成搜索。" -- mt
+L["No missing or old reagent prices."] = "所有材料价格均为最新。" -- mt
+L["Auctionator could not start the route search."] = "Auctionator 无法开始搜索路线材料。" -- mt
+L["Farm gathered materials in Gathering Guide"] = "在 Gathering Guide 中采集材料" -- mt
+L["The list keeps the game's own order while the gamepad interface is on."] =
+	"启用手柄界面时，列表保持游戏自身的顺序。" -- mt
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end

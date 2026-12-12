@@ -10,9 +10,9 @@
 ## X-Usage-7: 지도의 ! 를 Shift+클릭 = 그 퀘스트 숨기기. 낮은 레벨(회색) 퀘스트도 기본으로 보임 (/fqp trivial = 끄기·켜기)
 ## X-Usage-8: 남이 만든 애드온입니다 (TylerAkins, GPLv3)
 ## X-Since: 0.9.18
-## X-Vendor: TylerAkins/forever-quest-pins v1.3.0 (GPL-3.0) — tools/vendor/vendor.py
+## X-Vendor: TylerAkins/forever-quest-pins v1.5.1 (GPL-3.0) — tools/vendor/vendor.py
 ## Author: Tyler Akins
-## Version: 1.3.0
+## Version: 1.5.1
 ## X-License: GPL-3.0-or-later
 ## X-Category: Quests
 ## Category: Quests
@@ -23,7 +23,7 @@
 ## SavedVariablesPerCharacter: ForeverQuestPinsCharDB, ForeverQuestPinsCharacterSettings
 ## IconTexture: Interface\GossipFrame\AvailableQuestIcon
 ## Dependencies: QuestieDB
-## OptionalDeps: TomTom, Spoken, Spoken_Quests
+## OptionalDeps: TomTom
 ## DefaultState: enabled
 
 Localization.lua
@@ -36,6 +36,8 @@ Database\VanillaQuests.lua
 Database\BookQuests.lua
 Database\ZoneLevels.lua
 Database\BreadcrumbTargets.lua
+QuestChain.lua
+TaintWatch.lua
 Config.lua
 Sparkle.lua
 WhatsNew.lua
@@ -43,6 +45,7 @@ Setup.lua
 HiddenQuests.lua
 WarEffort.lua
 Events.lua
+SecureCalls.lua
 Eligibility.lua
 NPCTooltips.lua
 Nameplates.lua
@@ -53,11 +56,8 @@ MapPins.lua
 AutoQuests.lua
 QuestLinks.lua
 ChatQuestLinks.lua
-TrackerData.lua
-Tracker.lua
 MinimapButton.lua
 QuestFinder.lua
 Core.lua
-SpokenTracker.lua
 KLearn.lua
 KLevel.lua

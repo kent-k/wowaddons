@@ -1,4 +1,4 @@
----@type string, SkillUpNamespace
+local ForeverCoreHostChunk = function(...) ---@type string, SkillUpNamespace
 local _, ns = ...
 
 if ns.broken then
@@ -68,9 +68,9 @@ end
 
 ---@param row SkillUpGearRow
 local function ShowRowTooltip(row)
-	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-	row.tooltip(GameTooltip)
-	GameTooltip:Show()
+	local tooltip = ns.OwnTooltip(row, "ANCHOR_RIGHT")
+	row.tooltip(tooltip)
+	tooltip:Show()
 end
 
 -- A full-size item row: the game's icon in its quality border, a name and a line under it.
@@ -101,7 +101,7 @@ local function CreateRow(parent)
 			ShowRowTooltip(self)
 		end
 	end)
-	row:SetScript("OnLeave", GameTooltip_Hide)
+	row:SetScript("OnLeave", ns.HideOwnedTooltip)
 	row:SetScript("OnClick", function(self)
 		if self.click then
 			self.click()
@@ -185,12 +185,16 @@ local function RenderReagents(detail, item)
 	local anchor = { page.Detail.Reagents, page.Detail.Reagents }
 	for index, reagent in ipairs(reagents) do
 		local column = (index - 1) % 2
-		local row = Pooled(page.Detail.ReagentRows, detail, index)
+		local row = page.Detail.ReagentRows[index]
+		if not row then
+			row = Pooled(page.Detail.ReagentRows, detail, index)
+			ns.Pages.ScaleReagentText(row.Detail)
+		end
 		local have = ns.Have(reagent.itemID)
 		local need = reagent.quantity
 		local name = C_Item.GetItemNameByID(reagent.itemID)
 		if not name then
-			C_Item.RequestLoadItemDataByID(reagent.itemID)
+			ns.RequestItemData(reagent.itemID)
 			name = string.format(L["item %d"], reagent.itemID)
 		end
 		row:ClearAllPoints()
@@ -436,12 +440,12 @@ local function CreateSlotButton(inset, index)
 	end)
 	button:SetScript("OnEnter", function(self)
 		if self.item then
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			Parts.ItemTooltip(self.item, professions)(GameTooltip)
-			GameTooltip:Show()
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_RIGHT")
+			Parts.ItemTooltip(self.item, professions)(tooltip)
+			tooltip:Show()
 		end
 	end)
-	button:SetScript("OnLeave", GameTooltip_Hide)
+	button:SetScript("OnLeave", ns.HideOwnedTooltip)
 	return button
 end
 
@@ -529,12 +533,12 @@ local function CreateDetail(inset)
 	detail.Action:SetMotionScriptsWhileDisabled(true)
 	detail.Action:SetScript("OnEnter", function(self)
 		if self.reason then
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip_SetTitle(GameTooltip, self.reason)
-			GameTooltip:Show()
+			local tooltip = ns.OwnTooltip(self, "ANCHOR_TOP")
+			GameTooltip_SetTitle(tooltip, self.reason)
+			tooltip:Show()
 		end
 	end)
-	detail.Action:SetScript("OnLeave", GameTooltip_Hide)
+	detail.Action:SetScript("OnLeave", ns.HideOwnedTooltip)
 
 	detail.Also = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	detail.Also:SetJustifyH("LEFT")
@@ -550,13 +554,10 @@ local function CreateDetail(inset)
 end
 
 local function CreatePage()
-	page = CreateFrame("Frame", nil, ProfessionsFrame) --[[@as SkillUpGearPage]]
-	page:SetAllPoints(ProfessionsFrame.CraftingPage)
-	page:SetFrameLevel(ProfessionsFrame.CraftingPage:GetFrameLevel())
-	-- What's Training? paints its own page at the portrait container's level, over CraftingPage's, and never
-	-- hides it when another tab is chosen. HIGH sits above that page and below dialogs, so this one keeps the
-	-- clicks while both are open.
-	page:SetFrameStrata("HIGH")
+	local parent = ns.Pages.Parent()
+	page = CreateFrame("Frame", nil, parent) --[[@as SkillUpGearPage]]
+	page:SetAllPoints(ProfessionsFrame)
+	page:SetFrameLevel(math.max(ProfessionsFrame.CraftingPage:GetFrameLevel(), parent:GetFrameLevel() + 1))
 	page:Hide()
 	-- The inset's own heading is the page title, so it sits under the window's title bar and portrait.
 	local inset = CreateFrame("Frame", nil, page, "InsetFrameTemplate") --[[@as Frame]]
@@ -578,9 +579,11 @@ function ns.AttachGear()
 		id = "gear",
 		title = L["Crafted gear"],
 		setting = function()
-			return ns.db.showGearTab
+			return ns.db.showProfessionTabs and ns.db.showGearTab
 		end,
 		page = page,
 	})
 	ns.WhenStale("gear", Refresh)
 end
+
+end local _, ForeverCoreHostNs = ... if type(ForeverCoreHostNs) == "table" and type(ForeverCoreHostNs.ForeverCoreHostChunks) == "table" then local chunks = ForeverCoreHostNs.ForeverCoreHostChunks chunks[#chunks + 1] = ForeverCoreHostChunk else return ForeverCoreHostChunk(...) end
