@@ -21,6 +21,20 @@ namespace WowAddonHelper
         public bool Dev;   // 진단용 애드온(X-Dev): 기본으로 체크하지 않는다
         public string Since;   // 이 버전부터 새 애드온으로 자동 설치 (X-Since). 그보다 옛 버전을 쓰던 사람에게 체크해 준다
         public List<string> Usage = new List<string>();   // [사용법] 창에 보여 줄 안내 (toc 의 X-Usage-N)
+        public List<string> Flavors = new List<string>();   // 어느 게임용인가: forever / retail (toc 의 Interface 번호). 없으면 포에버
+
+        public bool For(string flavor) => Flavors.Count == 0 ? flavor == Flavor.Forever : Flavors.Contains(flavor);
+        public bool RetailOnly => For(Flavor.Retail) && !For(Flavor.Forever);
+    }
+
+    /// <summary>게임 종류 = 와우 폴더 안의 하위 폴더 (_forever_, _retail_)</summary>
+    public static class Flavor
+    {
+        public const string Forever = "forever";
+        public const string Retail = "retail";
+        public static readonly string[] All = { Forever, Retail };
+        public static string Folder(string flavor) => flavor == Retail ? "_retail_" : "_forever_";
+        public static string Label(string flavor) => flavor == Retail ? "본섭" : "포에버";
     }
 
     /// <summary>GitHub 최신 릴리스</summary>
@@ -98,7 +112,7 @@ namespace WowAddonHelper
             File.WriteAllText(ConfigPath, Json.Serialize(new Dictionary<string, object> { ["gameAddOns"] = path }), Encoding.UTF8);
         }
 
-        /// <summary>_forever_ 폴더를 찾는다. 못 찾으면 null.</summary>
+        /// <summary>_forever_ (없으면 _retail_) 의 AddOns 폴더를 찾는다. 못 찾으면 null.</summary>
         public static string FindGameAddOns()
         {
             var roots = new List<string> { @"C:\Program Files (x86)\World of Warcraft" };
@@ -119,12 +133,30 @@ namespace WowAddonHelper
                 foreach (var sub in new[] { "World of Warcraft", @"Games\World of Warcraft", @"Program Files (x86)\World of Warcraft", @"Game\World of Warcraft" })
                     roots.Add(Path.Combine(d.RootDirectory.FullName, sub));
 
-            foreach (var r in roots.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                var forever = Path.Combine(r, "_forever_");
-                if (Directory.Exists(forever)) return Path.Combine(forever, "Interface", "AddOns");
-            }
+            foreach (var f in Flavor.All)
+                foreach (var r in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var game = Path.Combine(r, Flavor.Folder(f));
+                    if (Directory.Exists(game)) return Path.Combine(game, "Interface", "AddOns");
+                }
             return null;
+        }
+
+        /// <summary>AddOns 경로(…\World of Warcraft\_forever_\Interface\AddOns)에서 와우 폴더를 구한다.</summary>
+        public static string GameRoot(string addonsDir)
+        {
+            try { return Directory.GetParent(addonsDir)?.Parent?.Parent?.FullName; }
+            catch { return null; }
+        }
+
+        /// <summary>같은 와우 폴더 안의 그 게임(포에버/본섭) AddOns 경로. 그 게임이 안 깔려 있으면 null.</summary>
+        public static string FlavorDir(string addonsDir, string flavor)
+        {
+            if (addonsDir == null) return null;
+            var root = GameRoot(addonsDir);
+            if (root == null) return null;
+            var game = Path.Combine(root, Flavor.Folder(flavor));
+            return Directory.Exists(game) ? Path.Combine(game, "Interface", "AddOns") : null;
         }
 
         /// <summary>사용자가 고른 폴더(와우 폴더, _forever_, AddOns 어디든)를 AddOns 경로로 바꾼다.</summary>
@@ -133,8 +165,10 @@ namespace WowAddonHelper
             if (picked == null) return null;
             var p = picked.TrimEnd('\\');
             if (p.EndsWith(@"Interface\AddOns", StringComparison.OrdinalIgnoreCase)) return p;
-            if (Directory.Exists(Path.Combine(p, "_forever_"))) return Path.Combine(p, "_forever_", "Interface", "AddOns");
-            if (File.Exists(Path.Combine(p, "Wow.exe")) || p.EndsWith("_forever_", StringComparison.OrdinalIgnoreCase))
+            foreach (var f in Flavor.All)
+                if (Directory.Exists(Path.Combine(p, Flavor.Folder(f)))) return Path.Combine(p, Flavor.Folder(f), "Interface", "AddOns");
+            if (File.Exists(Path.Combine(p, "Wow.exe")) || p.EndsWith("_forever_", StringComparison.OrdinalIgnoreCase)
+                || p.EndsWith("_retail_", StringComparison.OrdinalIgnoreCase))
                 return Path.Combine(p, "Interface", "AddOns");
             return null;
         }
@@ -198,6 +232,8 @@ namespace WowAddonHelper
                         Since = d.TryGetValue("since", out var sv) ? sv as string : null,
                         Usage = d.TryGetValue("usage", out var u) && u is System.Collections.ArrayList ul
                             ? ul.OfType<string>().ToList() : new List<string>(),
+                        Flavors = d.TryGetValue("flavors", out var fv) && fv is System.Collections.ArrayList fl
+                            ? fl.OfType<string>().ToList() : new List<string>(),
                     });
             }
             return list;
@@ -242,46 +278,83 @@ namespace WowAddonHelper
         }
 
         /// <summary>
-        /// 설치 상태를 wanted 목록과 똑같이 맞춘다: 체크된 것은 릴리스 버전으로 (재)설치, 빠진 것은 제거.
+        /// 그 게임 폴더의 설치 기록. 그 폴더에 기록이 없으면(처음) 다른 게임 폴더의 기록 버전을 빌려
+        /// "쓰던 사람인가"(X-Since 새 애드온 자동 설치) 판단에 쓴다. 둘 다 없으면 null.
         /// </summary>
-        public static string Apply(string addonsDir, ReleaseInfo rel, ICollection<string> wanted, Action<string> progress)
+        public static InstalledState ReadInstalledOrBaseline(string addonsDir, string flavor, out bool borrowed)
         {
-            Directory.CreateDirectory(addonsDir);
-            var before = ReadInstalled(addonsDir);
-            var previously = before?.Addons ?? new List<string>();
+            borrowed = false;
+            var dir = FlavorDir(addonsDir, flavor);
+            var st = dir != null ? ReadInstalled(dir) : null;
+            if (st != null) return st;
+            foreach (var other in Flavor.All.Where(f => f != flavor))
+            {
+                var od = FlavorDir(addonsDir, other);
+                var ost = od != null ? ReadInstalled(od) : null;
+                if (ost != null) { borrowed = true; return new InstalledState { Version = ost.Version, Addons = new List<string>() }; }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 설치 상태를 wanted 목록과 똑같이 맞춘다: 체크된 것은 릴리스 버전으로 (재)설치, 빠진 것은 제거.
+        /// 게임마다(포에버 _forever_, 본섭 _retail_) 그 게임용 애드온만 그 폴더에 깐다. zip 은 한 번만 받는다.
+        /// </summary>
+        public static string ApplyAll(string addonsDir, ReleaseInfo rel, ICollection<string> wanted, Action<string> progress, bool explicitApply)
+        {
             var tmp = Path.Combine(Path.GetTempPath(), "wowaddons-" + Guid.NewGuid().ToString("N"));
+            string extracted = null;
+            var msgs = new List<string>();
             try
             {
-                if (wanted.Count > 0)
+                foreach (var f in Flavor.All)
                 {
-                    progress("내려받는 중...");
-                    Directory.CreateDirectory(tmp);
-                    var zip = Path.Combine(tmp, "addons.zip");
-                    using (var w = Web()) w.DownloadFile(rel.ZipUrl, zip);
-                    progress("압축 푸는 중...");
-                    ZipFile.ExtractToDirectory(zip, Path.Combine(tmp, "x"));
+                    var dir = FlavorDir(addonsDir, f);
+                    if (dir == null) continue;
+                    var mine = wanted.Where(n => rel.Addons.Any(a => a.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && a.For(f))).ToList();
+                    // 이 게임엔 깐 적도, 깔 것도 없음. 창에서 직접 [적용]하면 빈 기록이라도 남겨 다음에 다시 기본 체크하지 않게
+                    if (ReadInstalled(dir) == null && mine.Count == 0 && !explicitApply) continue;
+                    if (mine.Count > 0 && extracted == null)
+                    {
+                        progress("내려받는 중...");
+                        Directory.CreateDirectory(tmp);
+                        var zip = Path.Combine(tmp, "addons.zip");
+                        using (var w = Web()) w.DownloadFile(rel.ZipUrl, zip);
+                        progress("압축 푸는 중...");
+                        extracted = Path.Combine(tmp, "x");
+                        ZipFile.ExtractToDirectory(zip, extracted);
+                    }
+                    msgs.Add(ApplyTo(dir, rel, mine, extracted, Flavor.Label(f), progress));
                 }
-
-                foreach (var name in previously.Union(wanted, StringComparer.OrdinalIgnoreCase))
-                    RemoveDir(Path.Combine(addonsDir, name));
-
-                foreach (var name in wanted)
-                {
-                    progress($"{name} 설치 중...");
-                    CopyDir(Path.Combine(tmp, "x", name), Path.Combine(addonsDir, name));
-                }
-                WriteInstalled(addonsDir, rel.Version, wanted);
-
-                var removed = previously.Except(wanted, StringComparer.OrdinalIgnoreCase).ToList();
-                var msg = $"v{rel.Version} 적용 완료. 설치: {(wanted.Count > 0 ? string.Join(", ", wanted) : "없음")}" +
-                          (removed.Count > 0 ? $" / 제거: {string.Join(", ", removed)}" : "");
-                Log(msg);
-                return msg;
+                return msgs.Count > 0 ? string.Join(" / ", msgs) : "바꿀 것 없음";
             }
             finally
             {
                 try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
             }
+        }
+
+        static string ApplyTo(string addonsDir, ReleaseInfo rel, ICollection<string> wanted, string extracted, string label, Action<string> progress)
+        {
+            Directory.CreateDirectory(addonsDir);
+            var before = ReadInstalled(addonsDir);
+            var previously = before?.Addons ?? new List<string>();
+
+            foreach (var name in previously.Union(wanted, StringComparer.OrdinalIgnoreCase))
+                RemoveDir(Path.Combine(addonsDir, name));
+
+            foreach (var name in wanted)
+            {
+                progress($"[{label}] {name} 설치 중...");
+                CopyDir(Path.Combine(extracted, name), Path.Combine(addonsDir, name));
+            }
+            WriteInstalled(addonsDir, rel.Version, wanted);
+
+            var removed = previously.Except(wanted, StringComparer.OrdinalIgnoreCase).ToList();
+            var msg = $"[{label}] v{rel.Version} 적용 완료. 설치: {(wanted.Count > 0 ? string.Join(", ", wanted) : "없음")}" +
+                      (removed.Count > 0 ? $" / 제거: {string.Join(", ", removed)}" : "");
+            Log(msg);
+            return msg;
         }
 
         static void CopyDir(string src, string dst)
@@ -352,7 +425,7 @@ namespace WowAddonHelper
             dynamic lnk = shell.CreateShortcut(lnkPath);
             lnk.TargetPath = target;
             lnk.WorkingDirectory = Path.GetDirectoryName(target);
-            lnk.Description = "와우 포에버 애드온 설치/업데이트";
+            lnk.Description = "와우 애드온 설치/업데이트 (포에버·본섭)";
             lnk.Save();
         }
 
@@ -367,11 +440,16 @@ namespace WowAddonHelper
         {
             if (removeAddons && addonsDir != null)
             {
-                var st = ReadInstalled(addonsDir);
-                if (st != null)
-                    foreach (var name in st.Addons) RemoveDir(Path.Combine(addonsDir, name));
-                var manifest = Path.Combine(addonsDir, ManifestName);
-                if (File.Exists(manifest)) File.Delete(manifest);
+                foreach (var f in Flavor.All)
+                {
+                    var dir = FlavorDir(addonsDir, f);
+                    if (dir == null) continue;
+                    var st = ReadInstalled(dir);
+                    if (st != null)
+                        foreach (var name in st.Addons) RemoveDir(Path.Combine(dir, name));
+                    var manifest = Path.Combine(dir, ManifestName);
+                    if (File.Exists(manifest)) File.Delete(manifest);
+                }
             }
             AutoStartEnabled = false;
             try { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); } catch { }

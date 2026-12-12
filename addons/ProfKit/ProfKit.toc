@@ -1,0 +1,17 @@
+## Interface: 120107, 120105
+## Title: 전문기술 비서 |cffaaaaaa(ProfKit)|r
+## Notes: 본섭(한밤) 전문기술: 이번 주 지식 포인트, 아직 안 주운 보물(길 안내), 지식 책(명성 조건), 집중력, 안 쓴 지식. 마법부여·재봉술 등 전 직업. 게임에서 /전문
+## X-Usage-1: 본섭(한밤)용입니다. /전문 또는 화면 위 애드온 묶음 버튼 = 창 열기·닫기
+## X-Usage-2: 내 주 전문기술마다: 한밤 숙련도, 안 쓴 지식(전문기술 창 K > 전문화 탭에서 쓰기), 집중력
+## X-Usage-3: 이번 주 지식: 주간 퀘스트·야외 보물 드롭·(마법부여) 마력 추출 드롭·(채집) 채집 드롭을 챙겼는지 ✓/✗, 초기화까지 남은 시간
+## X-Usage-4: 보물(한 번만): 아직 안 주운 것과 위치. [길 안내] = 그 자리로 화면 화살표
+## X-Usage-5: 지식 책: 아직 안 산 책, 파는 상인 위치, 명성 조건(지금 내 단계)
+## X-Usage-6: 접속하면 채팅에 한 줄 요약 (창 아래 [접속 요약] 버튼으로 끄기). /전문 전체 = 배우지 않은 전문기술까지
+## X-Since: 0.9.29
+## Version: @project-version@
+## IconTexture: Interface\Icons\Trade_Engraving
+## AddonCompartmentFunc: ProfKit_OnAddonCompartmentClick
+## SavedVariables: ProfKitDB
+## X-License: Data.lua 의 데이터는 MIT (Frurox/MidnightProfessionTracker, 84nk5y/BetterTracker) — LICENSE-data.txt
+Data.lua
+ProfKit.lua

@@ -30,7 +30,8 @@ namespace WowAddonHelper
         readonly Timer updateTimer = new Timer { Interval = 5 * 60 * 1000 };
         DateTime lastCheck = DateTime.MinValue;
         bool busy;
-        InstalledState installed;
+        // 게임마다(포에버/본섭) 설치 기록. 그 게임이 이 PC에 있으면 키가 있고, 아직 아무것도 안 깔았으면 값이 null
+        readonly Dictionary<string, InstalledState> installedBy = new Dictionary<string, InstalledState>();
         readonly List<AddonRow> rows = new List<AddonRow>();
         Rectangle titleBar;
         public string SnapshotPath;
@@ -71,7 +72,7 @@ namespace WowAddonHelper
 
             helpLabel.Bounds = new Rectangle(m, listArea.Bottom + Theme.S(6), ClientSize.Width - m * 2, Theme.S(36));
             StyleLabel(helpLabel, Theme.SmallFont, Theme.TextDim);
-            helpLabel.Text = "체크한 애드온은 설치/업데이트하고, 체크를 끈 애드온은 지웁니다.\n적용 후 게임에서 /reload (새로 추가한 애드온은 게임 재시작).";
+            helpLabel.Text = "체크한 애드온은 설치/업데이트하고, 체크를 끈 애드온은 지웁니다. [본섭] 표시는 본섭(_retail_)에 깝니다.\n적용 후 게임에서 /reload (새로 추가한 애드온은 게임 재시작).";
 
             autoCheck.Bounds = new Rectangle(m, Theme.S(414), Theme.S(330), Theme.S(28));
             autoCheck.CheckedChanged += (s, e) => { try { Core.AutoStartEnabled = autoCheck.Checked; } catch (Exception ex) { SetStatus("자동 실행 설정 실패: " + ex.Message, Theme.Red); } };
@@ -136,7 +137,8 @@ namespace WowAddonHelper
             }
             else
             {
-                pathLabel.Text = addonsDir;
+                var games = Flavor.All.Where(f => Core.FlavorDir(addonsDir, f) != null).Select(Flavor.Label).ToList();
+                pathLabel.Text = (Core.GameRoot(addonsDir) ?? addonsDir) + (games.Count > 0 ? "   (" + string.Join(" · ", games) + ")" : "");
                 pathLabel.ForeColor = Theme.TextDim;
             }
         }
@@ -156,13 +158,13 @@ namespace WowAddonHelper
 
         void PickGameFolder()
         {
-            using (var dlg = new FolderBrowserDialog { Description = "World of Warcraft 폴더(또는 _forever_ 폴더)를 골라 주세요" })
+            using (var dlg = new FolderBrowserDialog { Description = "World of Warcraft 폴더(또는 _forever_ / _retail_ 폴더)를 골라 주세요" })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 var p = Core.NormalizeGamePath(dlg.SelectedPath);
                 if (p == null)
                 {
-                    SetStatus("와우 포에버 폴더가 아닙니다. _forever_ 가 들어 있는 폴더를 골라 주세요.", Theme.Red);
+                    SetStatus("와우 폴더가 아닙니다. _forever_ 나 _retail_ 이 들어 있는 폴더를 골라 주세요.", Theme.Red);
                     return;
                 }
                 addonsDir = p;
@@ -218,26 +220,39 @@ namespace WowAddonHelper
             Core.Log($"창 열린 중 새 버전 발견: v{release.Version}");
         }
 
+        /// <summary>그 애드온을 깔 게임 중 이 PC에 있는 것 (없으면 null = 목록에서 뺀다)</summary>
+        string FlavorOf(AddonInfo a) => Flavor.All.FirstOrDefault(f => a.For(f) && installedBy.ContainsKey(f));
+
         void RefreshRows(Dictionary<string, bool> keepChecks = null)
         {
-            installed = addonsDir != null ? Core.ReadInstalled(addonsDir) : null;
+            installedBy.Clear();
+            if (addonsDir != null)
+                foreach (var f in Flavor.All)
+                {
+                    var dir = Core.FlavorDir(addonsDir, f);
+                    if (dir != null) installedBy[f] = Core.ReadInstalled(dir);
+                }
             list.SuspendLayout();
             list.Controls.Clear();
             rows.Clear();
             if (release == null) { list.ResumeLayout(); return; }
 
-            var have = new HashSet<string>(installed?.Addons ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
-            // 아무것도 안 깔린 첫 실행이면 진단용이 아닌 애드온을 기본으로 체크해 둔다
-            bool firstRun = installed == null;
-            foreach (var a in release.Addons.OrderBy(a => a.Dev).ThenBy(a => a.Title))
+            foreach (var a in release.Addons.OrderBy(a => a.RetailOnly).ThenBy(a => a.Dev).ThenBy(a => a.Title))
             {
-                bool check = have.Contains(a.Name) || (firstRun && !a.Dev) || Core.IsNewAddon(a, installed);
+                var f = FlavorOf(a);
+                if (f == null) continue;
+                var st = installedBy[f];
+                var have = new HashSet<string>(st?.Addons ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+                // 그 게임 폴더에 아직 아무것도 안 깔았으면(첫 실행) 진단용이 아닌 애드온을 기본으로 체크해 둔다
+                bool firstRun = st == null;
+                var baseline = Core.ReadInstalledOrBaseline(addonsDir, f, out _);
+                bool check = have.Contains(a.Name) || (firstRun && !a.Dev) || Core.IsNewAddon(a, baseline);
                 if (keepChecks != null && keepChecks.TryGetValue(a.Name, out var kept)) check = kept;
                 var row = new AddonRow { Info = a, Dock = DockStyle.Top, Checked = check };
                 bool isInstalled = have.Contains(a.Name);
                 if (!isInstalled) { row.Status = "설치 안 됨"; row.StatusColor = Theme.TextDim; }
-                else if (installed.Version == release.Version) { row.Status = "최신 v" + release.Version; row.StatusColor = Theme.Green; }
-                else { row.Status = $"업데이트 v{installed.Version} → v{release.Version}"; row.StatusColor = Theme.Yellow; }
+                else if (st.Version == release.Version) { row.Status = "최신 v" + release.Version; row.StatusColor = Theme.Green; }
+                else { row.Status = $"업데이트 v{st.Version} → v{release.Version}"; row.StatusColor = Theme.Yellow; }
                 row.Toggled += (s, e) => UpdateApplyHint();
                 row.UsageClicked += (s, e) => ShowUsage(a);
                 rows.Add(row);
@@ -252,11 +267,18 @@ namespace WowAddonHelper
         {
             if (release == null) return;
             if (addonsDir == null) { SetStatus("게임 폴더를 먼저 정해 주세요.", Theme.Red); return; }
-            var want = rows.Where(r => r.Checked).Select(r => r.Info.Name).ToList();
-            var have = installed?.Addons ?? new List<string>();
-            bool upToDate = installed != null && installed.Version == release.Version;
-            bool same = want.Count == have.Count && want.All(n => have.Contains(n, StringComparer.OrdinalIgnoreCase));
-            if (same && upToDate) SetStatus($"모두 최신입니다 (v{release.Version}).", Theme.Green);
+            bool same = true;
+            foreach (var f in installedBy.Keys)
+            {
+                var st = installedBy[f];
+                var want = rows.Where(r => r.Checked && FlavorOf(r.Info) == f).Select(r => r.Info.Name).ToList();
+                var have = st?.Addons ?? new List<string>();
+                if (st == null) { if (want.Count > 0) same = false; continue; }
+                bool upToDate = st.Version == release.Version;
+                bool sameSet = want.Count == have.Count && want.All(n => have.Contains(n, StringComparer.OrdinalIgnoreCase));
+                if (!(sameSet && upToDate)) same = false;
+            }
+            if (same) SetStatus($"모두 최신입니다 (v{release.Version}).", Theme.Green);
             else SetStatus("바뀐 내용이 있습니다. [선택대로 적용]을 누르세요.", Theme.Yellow);
         }
 
@@ -267,7 +289,7 @@ namespace WowAddonHelper
             SetBusy(true);
             try
             {
-                var msg = await Task.Run(() => Core.Apply(addonsDir, release, want, p => BeginInvoke((Action)(() => SetStatus(p, Theme.TextDim)))));
+                var msg = await Task.Run(() => Core.ApplyAll(addonsDir, release, want, p => BeginInvoke((Action)(() => SetStatus(p, Theme.TextDim))), true));
                 RefreshRows();
                 SetStatus(Core.IsGameRunning() ? "적용 완료! 게임에서 /reload 하세요." : "적용 완료! 게임을 켜면 바로 적용됩니다.", Theme.Green);
             }

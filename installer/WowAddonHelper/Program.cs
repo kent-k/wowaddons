@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Threading;
@@ -53,7 +54,6 @@ namespace WowAddonHelper
             {
                 var dir = Core.LoadGameAddOns();
                 if (dir == null) { Core.Log("자동 업데이트: 게임 폴더를 찾지 못함"); return 1; }
-                var installed = Core.ReadInstalled(dir);
                 var rel = Core.FetchLatestRelease();
                 if (Core.UpdateSelf(rel))
                 {
@@ -61,13 +61,32 @@ namespace WowAddonHelper
                     System.Diagnostics.Process.Start(Core.InstalledExe, "--auto --restarted");
                     return 0;
                 }
-                if (installed == null || installed.Addons.Count == 0) { Core.Log("자동 업데이트: 설치된 애드온 없음"); return 0; }
-                if (installed.Version == rel.Version) { Core.Log($"자동 업데이트: 이미 최신 v{rel.Version}"); return 0; }
-                // 릴리스에서 빠진 애드온은 지우고, 남은 것만 다시 깐다
-                var keep = installed.Addons.Where(n => rel.Addons.Count == 0 || rel.Addons.Any(a => a.Name.Equals(n, StringComparison.OrdinalIgnoreCase))).ToList();
-                // 쓰던 버전 뒤에 새로 나온 애드온은 같이 깐다
-                foreach (var a in rel.Addons.Where(a => Core.IsNewAddon(a, installed))) { keep.Add(a.Name); Core.Log("자동 업데이트: 새 애드온 " + a.Name); }
-                Core.Apply(dir, rel, keep, _ => { });
+                // 게임마다(포에버/본섭): 깔려 있던 것은 최신으로, 릴리스에서 빠진 것은 지우고, 쓰던 버전 뒤에 새로 나온 애드온은 같이 깐다.
+                // 본섭 폴더에 아직 아무것도 없으면 포에버 쪽 기록 버전으로 "쓰던 사람인가"를 본다 (X-Since)
+                var keep = new List<string>();
+                bool anyInstalled = false, changed = false;
+                foreach (var f in Flavor.All)
+                {
+                    var fdir = Core.FlavorDir(dir, f);
+                    if (fdir == null) continue;
+                    var st = Core.ReadInstalled(fdir);
+                    if (st != null && st.Addons.Count > 0)
+                    {
+                        anyInstalled = true;
+                        if (st.Version != rel.Version) changed = true;
+                        keep.AddRange(st.Addons.Where(n => rel.Addons.Count == 0 || rel.Addons.Any(a => a.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && a.For(f))));
+                    }
+                    var baseline = Core.ReadInstalledOrBaseline(dir, f, out _);
+                    foreach (var a in rel.Addons.Where(a => a.For(f) && Core.IsNewAddon(a, baseline)))
+                    {
+                        keep.Add(a.Name);
+                        changed = true;
+                        Core.Log($"자동 업데이트: 새 애드온 [{Flavor.Label(f)}] {a.Name}");
+                    }
+                }
+                if (!anyInstalled && keep.Count == 0) { Core.Log("자동 업데이트: 설치된 애드온 없음"); return 0; }
+                if (!changed) { Core.Log($"자동 업데이트: 이미 최신 v{rel.Version}"); return 0; }
+                Core.ApplyAll(dir, rel, keep.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), _ => { }, false);
                 return 0;
             }
             catch (Exception ex)

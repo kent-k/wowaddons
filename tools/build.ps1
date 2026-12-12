@@ -13,6 +13,7 @@
 #   ## Title:  이름        ## Notes:  설명        ## X-Dev: 1   진단용 애드온 (기본 체크 안 함)
 #   ## X-Since: 0.9.1   새 애드온: 이 버전보다 옛 버전을 쓰던 사람에게도 도우미가 자동으로 깔아 준다
 #   ## X-Usage-1: ...  ## X-Usage-2: ...   애드온 도우미의 [사용법] 창에 한 줄씩 보여 줄 안내
+#   ## Interface: 16001 = 포에버(_forever_), 12xxxx 등 100000 이상 = 본섭(_retail_). 둘 다 쓰면 양쪽에 깐다 (도우미가 게임 폴더별로 설치)
 param(
     [switch]$Zip,
     [switch]$Helper,
@@ -72,6 +73,16 @@ foreach ($dir in Get-ChildItem (Join-Path $root 'addons') -Directory) {
             [IO.File]::WriteAllText($f.FullName, $text.Replace('@project-version@', $Version), $utf8)
         }
     }
+    # 어느 게임에 깔지: 같은 폴더의 toc 들(이름.toc, 이름_Mainline.toc …)의 Interface 번호
+    $ifaces = @()
+    foreach ($t in Get-ChildItem $dir.FullName -Filter "$($dir.Name)*.toc") {
+        $tm = Read-TocMeta $t.FullName
+        if ($tm['Interface']) { $ifaces += @($tm['Interface'] -split '[,\s]+' | Where-Object { $_ -match '^\d+$' }) }
+    }
+    $flavors = @()
+    if ($ifaces -contains '16001') { $flavors += 'forever' }
+    if (@($ifaces | Where-Object { [int]$_ -ge 100000 }).Count -gt 0) { $flavors += 'retail' }
+    if ($flavors.Count -eq 0) { $flavors = @('forever') }
     $title = Strip-Color $meta['Title']
     $addons += [ordered]@{
         name  = $dir.Name
@@ -79,6 +90,7 @@ foreach ($dir in Get-ChildItem (Join-Path $root 'addons') -Directory) {
         notes = Strip-Color $meta['Notes']
         dev   = ($meta['X-Dev'] -in @('1', 'true', 'yes'))
         since = $meta['X-Since']
+        flavors = $flavors
         usage = @($meta.Keys | Where-Object { $_ -match '^X-Usage-(\d+)$' } |
                   Sort-Object { [int]($_ -replace '^X-Usage-', '') } |
                   ForEach-Object { Strip-Color $meta[$_] })

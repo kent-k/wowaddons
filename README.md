@@ -1,6 +1,6 @@
 # wowaddons
 
-WoW 포에버(`wowf`, 클라이언트 1.60.x) 애드온 모음.
+WoW 포에버(`wowf`, 클라이언트 1.60.x) 애드온 모음 + 본섭(`wow`, 12.1.x) 애드온 일부.
 여러 PC에서 항상 **같은 버전**을 쓰도록 빌드·릴리스·자동 업데이트까지 묶어 두었다.
 
 ## 다른 PC에 설치하기: 애드온 도우미
@@ -11,6 +11,8 @@ WoW 포에버(`wowf`, 클라이언트 1.60.x) 애드온 모음.
 3. **Windows 시작할 때 자동으로 업데이트** 를 켜 두면, 이후엔 로그인할 때마다 창 없이 최신 버전으로 맞춘다.
 
 - 게임 폴더는 자동으로 찾는다. 못 찾으면 [변경]에서 와우 폴더를 고른다.
+- 같은 와우 폴더 안의 포에버(`_forever_`)와 본섭(`_retail_`)에 각각 그 게임용 애드온만 깐다. 목록의 **[본섭]** 표시 = 본섭용.
+  어느 게임용인지는 애드온 `.toc` 의 `## Interface:` 번호로 정한다 (16001 = 포에버, 120107 등 = 본섭).
 - 처음 실행하면 시작 메뉴에 **애드온 도우미** 가 생긴다 (`%LOCALAPPDATA%\wowaddons` 에 설치). 받은 exe 는 지워도 된다.
 - 도우미 자신도 새 버전이 나오면 알아서 바뀐다.
 - 기록: `%LOCALAPPDATA%\wowaddons\update.log`
@@ -67,15 +69,18 @@ addons/              애드온 하나당 폴더 하나 (폴더 이름 = .toc 이
   KillShot/          킬각: 운영 중지 (블리자드가 전투 기록·전투 중 체력을 막음) — 안내만 함
   QuestKit/          퀘스트 비서: 끝낸 퀘스트 아이템 찾아서 지우기, 툴팁 진행도, 완료 알림 (/퀘스트)
                      QuestData.lua 는 QuestieDB(GPLv3) 에서 뽑은 아이템↔퀘스트 관계 (tools/questdb/build_questdb.py)
+  ProfKit/           [본섭] 전문기술 비서: 한밤 전문기술 이번 주 지식, 안 주운 보물(길 안내), 지식 책, 집중력, 안 쓴 지식 (/전문)
+                     Data.lua 는 MIT 오픈소스 두 곳의 데이터를 번호 기준으로 옮김 (tools/profkit/build_data.py)
 installer/
   WowAddonHelper/    애드온 도우미 (C# WinForms, .NET Framework 4.8 → 런타임 설치 불필요)
 tools/
   build.ps1          빌드 (-Zip 릴리스 파일, -Helper 도우미 exe) — 보통 GitHub Actions 가 실행
   release.ps1        릴리스 태그 만들기
   vendor/            남의 오픈소스 애드온을 배포에 넣기 (vendor.py, 태그를 바꿔 다시 실행하면 업데이트)
+  profkit/           전문기술 비서(본섭) 데이터 만들기 (build_data.py)
   fdr/               Forever Dungeon Routes(MIT) 데이터 → 던전 네비 Guide.lua (gen_dungeon_guide.py)
   casc/              게임 데이터(CASC) 읽기 도구 (지도 그림 추출, DungeonNav Data.lua 생성, check_spells.py 주문 번호 검증, gen_map_data.py 지도 도우미 데이터, wdc5.py db2 표 읽기)
-docs/                개발 문서 (MacroKit.md, MacroKit-spells.txt 주문 번호 검증 결과, QoLKit.md, KillShot.md, WatchKit.md, MapKit.md, DungeonNav.md, Vendor.md)
+docs/                개발 문서 (MacroKit.md, MacroKit-spells.txt 주문 번호 검증 결과, QoLKit.md, KillShot.md, WatchKit.md, MapKit.md, DungeonNav.md, Vendor.md, ProfKit.md, Retail.md)
 .github/workflows/   GitHub Actions 빌드/릴리스
 dist/                빌드 결과 (git 에 안 올림)
 ```
